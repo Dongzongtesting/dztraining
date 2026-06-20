@@ -6,13 +6,16 @@ import { AnnouncementManager } from './components/AnnouncementManager';
 import { PolicyManager } from './components/PolicyManager';
 import { ReportsManager } from './components/ReportsManager';
 import { Login } from './components/Login';
-import { 
-  initGoogleAuth, subscribeToGoogleAuth, connectGoogleDrive, disconnectGoogleDrive 
-} from './lib/googleDrive';
+import { announcementApi, authenticateUser, createRemoteRecord, deleteRemoteRecord, evaluationResponseApi, evaluationTemplateApi, fetchAppState, patchRemoteRecord, saveRemoteCollection, sendMandatoryAnnouncementEmail, type RemoteCollection, userApi } from './lib/api';
+import { getUserDisplayName } from './utils/displayName';
+import { createAuditLog, prependAuditLog } from './services/auditService';
+import { applyRecordVerification, stampRecordUpdate } from './services/recordService';
+import { updateMandatoryAssignmentResponse } from './services/announcementService';
+import { upsertEvaluationResponse } from './services/evaluationService';
 
 import { Language, TRANSLATIONS } from './translations';
 import { 
-  User, TrainingRecord, TrainingAnnouncement, PolicySection, PointRule, AuditLog, AppNotification 
+  User, TrainingRecord, TrainingAnnouncement, PolicySection, PointRule, AuditLog, AppNotification, EvaluationTemplate, EvaluationResponse
 } from './types';
 
 import { 
@@ -24,6 +27,50 @@ import {
   Award, Clock, CheckCircle, HelpCircle, Layers, 
   BookOpen, Megaphone, BarChart4, ClipboardList 
 } from 'lucide-react';
+
+const REMOTE_STATE_KEYS: Record<string, RemoteCollection> = {
+  dz_users: 'users',
+  dz_records: 'records',
+  dz_announcements: 'announcements',
+  dz_policies: 'policies',
+  dz_departments: 'departments',
+  dz_rule: 'pointRule',
+  dz_logs: 'logs',
+  dz_notifications: 'notifications',
+  dz_evaluation_templates: 'evaluationTemplates',
+  dz_evaluation_responses: 'evaluationResponses',
+  dz_admin_password: 'adminPassword',
+};
+
+const normalizeDepartments = (items: unknown): string[] => {
+  if (!Array.isArray(items)) return DEPARTMENTS;
+  return items
+    .map((item) => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object') {
+        const possible = item as { name?: unknown; value?: unknown; label?: unknown };
+        return String(possible.name || possible.value || possible.label || '').trim();
+      }
+      return '';
+    })
+    .filter(Boolean);
+};
+
+const DEFAULT_EVALUATION_TEMPLATES: EvaluationTemplate[] = [
+  {
+    id: 'standard-course-evaluation',
+    title: 'Standard Course Evaluation',
+    description: 'Default post-training evaluation template',
+    createdAt: '2026-01-01',
+    questions: [
+      { id: 'q1', prompt: 'Overall course satisfaction', type: 'rating' },
+      { id: 'q2', prompt: 'Content relevance to my work', type: 'rating' },
+      { id: 'q3', prompt: 'Trainer / facilitator effectiveness', type: 'rating' },
+      { id: 'q4', prompt: 'What was most useful from this training?', type: 'text' },
+      { id: 'q5', prompt: 'Suggestions for improvement', type: 'text' },
+    ],
+  },
+];
 
 export default function App() {
   // Locale Languages and impersonator active user states
@@ -45,26 +92,11 @@ export default function App() {
   const [pointRule, setPointRule] = useState<PointRule>(INITIAL_POI_RULES);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [evaluationTemplates, setEvaluationTemplates] = useState<EvaluationTemplate[]>([]);
+  const [evaluationResponses, setEvaluationResponses] = useState<EvaluationResponse[]>([]);
 
   // Navigation state (Default active sub-tab)
   const [activeNav, setActiveNav] = useState<'dashboard' | 'announcements' | 'policy' | 'reports'>('dashboard');
-
-  // Google OAuth Drive Integration states
-  const [googleUser, setGoogleUser] = useState<any>(null);
-  const [googleToken, setGoogleToken] = useState<string | null>(null);
-
-  // Initialize and subscribe to Google Authentication
-  useEffect(() => {
-    const unsubscribeAuth = initGoogleAuth();
-    const unsubscribeSub = subscribeToGoogleAuth((user, token) => {
-      setGoogleUser(user);
-      setGoogleToken(token);
-    });
-    return () => {
-      unsubscribeAuth();
-      unsubscribeSub();
-    };
-  }, []);
 
   // Load from LocalStorage or fallback to INITIALS on Mount
   useEffect(() => {
@@ -76,6 +108,8 @@ export default function App() {
       const cachedLogs = localStorage.getItem('dz_logs');
       const cachedPassword = localStorage.getItem('dz_admin_password');
       const cachedUsers = localStorage.getItem('dz_users');
+      const cachedEvaluationTemplates = localStorage.getItem('dz_evaluation_templates');
+      const cachedEvaluationResponses = localStorage.getItem('dz_evaluation_responses');
       const cachedActiveUser = sessionStorage.getItem('dz_active_user') || localStorage.getItem('dz_active_user');
 
       if (cachedRecords) setRecords(JSON.parse(cachedRecords));
@@ -96,6 +130,15 @@ export default function App() {
       const cachedNotifications = localStorage.getItem('dz_notifications');
       if (cachedNotifications) setNotifications(JSON.parse(cachedNotifications));
       else setNotifications([]);
+
+      if (cachedEvaluationTemplates) setEvaluationTemplates(JSON.parse(cachedEvaluationTemplates));
+      else {
+        setEvaluationTemplates(DEFAULT_EVALUATION_TEMPLATES);
+        localStorage.setItem('dz_evaluation_templates', JSON.stringify(DEFAULT_EVALUATION_TEMPLATES));
+      }
+
+      if (cachedEvaluationResponses) setEvaluationResponses(JSON.parse(cachedEvaluationResponses));
+      else setEvaluationResponses([]);
 
       if (cachedPassword) setAdminPassword(cachedPassword);
       else setAdminPassword('admin123');
@@ -136,7 +179,11 @@ export default function App() {
       }
 
       const cachedDepts = localStorage.getItem('dz_departments');
-      if (cachedDepts) setDepartments(JSON.parse(cachedDepts));
+      const parsedCachedDepts = cachedDepts ? normalizeDepartments(JSON.parse(cachedDepts)) : DEPARTMENTS;
+      if (cachedDepts) {
+        setDepartments(parsedCachedDepts);
+        localStorage.setItem('dz_departments', JSON.stringify(parsedCachedDepts));
+      }
       else {
         setDepartments(DEPARTMENTS);
         localStorage.setItem('dz_departments', JSON.stringify(DEPARTMENTS));
@@ -172,6 +219,68 @@ export default function App() {
       } else {
         setCurrentUser(null);
       }
+
+      const bootstrapState = {
+        users: finalUsers,
+        records: cachedRecords ? JSON.parse(cachedRecords) : INITIAL_RECORDS,
+        announcements: cachedAnnouncements ? JSON.parse(cachedAnnouncements) : INITIAL_ANNOUNCEMENTS,
+        policies: cachedPolicies ? JSON.parse(cachedPolicies) : INITIAL_POLICIES,
+        departments: parsedCachedDepts,
+        pointRule: cachedRule ? JSON.parse(cachedRule) : INITIAL_POI_RULES,
+        logs: cachedLogs ? JSON.parse(cachedLogs) : [],
+        notifications: cachedNotifications ? JSON.parse(cachedNotifications) : [],
+        evaluationTemplates: cachedEvaluationTemplates ? JSON.parse(cachedEvaluationTemplates) : DEFAULT_EVALUATION_TEMPLATES,
+        evaluationResponses: cachedEvaluationResponses ? JSON.parse(cachedEvaluationResponses) : [],
+        adminPassword: cachedPassword ? JSON.parse(cachedPassword) : 'admin123',
+      };
+
+      void fetchAppState()
+        .then(async (remote) => {
+          if (!remote.initialized) {
+            await Promise.all(
+              Object.entries(bootstrapState).map(([name, value]) =>
+                saveRemoteCollection(name as RemoteCollection, value),
+              ),
+            );
+            return;
+          }
+
+          setUsers(remote.users);
+          setRecords(remote.records);
+          setAnnouncements(remote.announcements);
+          setPolicies(remote.policies);
+          const remoteDepartments = normalizeDepartments(remote.departments);
+          setDepartments(remoteDepartments);
+          setPointRule(remote.pointRule || INITIAL_POI_RULES);
+          setAuditLogs(remote.logs);
+          setNotifications(remote.notifications);
+          const remoteEvaluationTemplates = remote.evaluationTemplates?.length ? remote.evaluationTemplates : DEFAULT_EVALUATION_TEMPLATES;
+          setEvaluationTemplates(remoteEvaluationTemplates);
+          setEvaluationResponses(remote.evaluationResponses || []);
+          setAdminPassword(remote.adminPassword || 'admin123');
+
+          localStorage.setItem('dz_users', JSON.stringify(remote.users));
+          localStorage.setItem('dz_records', JSON.stringify(remote.records));
+          localStorage.setItem('dz_announcements', JSON.stringify(remote.announcements));
+          localStorage.setItem('dz_policies', JSON.stringify(remote.policies));
+          localStorage.setItem('dz_departments', JSON.stringify(remoteDepartments));
+          localStorage.setItem('dz_rule', JSON.stringify(remote.pointRule || INITIAL_POI_RULES));
+          localStorage.setItem('dz_logs', JSON.stringify(remote.logs));
+          localStorage.setItem('dz_notifications', JSON.stringify(remote.notifications));
+          localStorage.setItem('dz_evaluation_templates', JSON.stringify(remoteEvaluationTemplates));
+          localStorage.setItem('dz_evaluation_responses', JSON.stringify(remote.evaluationResponses || []));
+          localStorage.setItem('dz_admin_password', JSON.stringify(remote.adminPassword || 'admin123'));
+
+          if (!remote.evaluationTemplates?.length) {
+            await saveRemoteCollection('evaluationTemplates', DEFAULT_EVALUATION_TEMPLATES);
+          }
+          if (!remote.evaluationResponses) {
+            await saveRemoteCollection('evaluationResponses', []);
+          }
+        })
+        .catch((error) => {
+          console.warn('Cloud data is unavailable; continuing with the local cache.', error);
+        });
     } catch (e) {
       console.warn("Could not load stored data:", e);
       // fallback
@@ -181,6 +290,8 @@ export default function App() {
       setPointRule(INITIAL_POI_RULES);
       setDepartments(DEPARTMENTS);
       setAuditLogs([]);
+      setEvaluationTemplates(DEFAULT_EVALUATION_TEMPLATES);
+      setEvaluationResponses([]);
       setAdminPassword('admin123');
       setUsers(INITIAL_USERS);
       setCurrentUser(null);
@@ -208,7 +319,7 @@ export default function App() {
           }
         }
         else if (e.key === 'dz_departments' && e.newValue) {
-          setDepartments(JSON.parse(e.newValue));
+          setDepartments(normalizeDepartments(JSON.parse(e.newValue)));
         }
         else if (e.key === 'dz_announcements' && e.newValue) {
           setAnnouncements(JSON.parse(e.newValue));
@@ -224,6 +335,12 @@ export default function App() {
         }
         else if (e.key === 'dz_notifications' && e.newValue) {
           setNotifications(JSON.parse(e.newValue));
+        }
+        else if (e.key === 'dz_evaluation_templates' && e.newValue) {
+          setEvaluationTemplates(JSON.parse(e.newValue));
+        }
+        else if (e.key === 'dz_evaluation_responses' && e.newValue) {
+          setEvaluationResponses(JSON.parse(e.newValue));
         }
         else if (e.key === 'dz_admin_password' && e.newValue) {
           setAdminPassword(e.newValue);
@@ -248,9 +365,108 @@ export default function App() {
       } else {
         localStorage.setItem(key, JSON.stringify(data));
       }
+
+      const remoteKey = REMOTE_STATE_KEYS[key];
+      if (remoteKey) {
+        void saveRemoteCollection(remoteKey, data).catch((error) => {
+          console.error(`Cloud persistence failed for ${key}:`, error);
+        });
+      }
     } catch (e) {
       console.error(`Save to storage failed for ${key}:`, e);
     }
+  };
+
+  const cacheRecordsLocally = (updatedRecords: TrainingRecord[]) => {
+    setRecords(updatedRecords);
+    localStorage.setItem('dz_records', JSON.stringify(updatedRecords));
+  };
+
+  const upsertCachedRecord = (record: TrainingRecord) => {
+    setRecords(currentRecords => {
+      const updatedRecords = currentRecords.some(item => item.id === record.id)
+        ? currentRecords.map(item => item.id === record.id ? record : item)
+        : [record, ...currentRecords];
+      localStorage.setItem('dz_records', JSON.stringify(updatedRecords));
+      return updatedRecords;
+    });
+  };
+
+  const removeCachedRecord = (id: string) => {
+    setRecords(currentRecords => {
+      const updatedRecords = currentRecords.filter(item => item.id !== id);
+      localStorage.setItem('dz_records', JSON.stringify(updatedRecords));
+      return updatedRecords;
+    });
+  };
+
+  const handleRecordApiError = (error: unknown) => {
+    const message = error instanceof Error ? error.message : 'Record sync failed';
+    alert(currentLang === 'zh'
+      ? `培训记录同步失败：${message}`
+      : `Training record sync failed: ${message}`);
+  };
+
+  const cacheUsersLocally = (updatedUsers: User[]) => {
+    setUsers(updatedUsers);
+    localStorage.setItem('dz_users', JSON.stringify(updatedUsers));
+  };
+
+  const upsertCachedUser = (user: User) => {
+    setUsers(currentUsers => {
+      const updatedUsers = currentUsers.some(item => item.id === user.id)
+        ? currentUsers.map(item => item.id === user.id ? user : item)
+        : [...currentUsers, user];
+      localStorage.setItem('dz_users', JSON.stringify(updatedUsers));
+      return updatedUsers;
+    });
+  };
+
+  const cacheAnnouncementsLocally = (updatedAnnouncements: TrainingAnnouncement[]) => {
+    setAnnouncements(updatedAnnouncements);
+    localStorage.setItem('dz_announcements', JSON.stringify(updatedAnnouncements));
+  };
+
+  const upsertCachedAnnouncement = (announcement: TrainingAnnouncement) => {
+    setAnnouncements(currentAnnouncements => {
+      const updatedAnnouncements = currentAnnouncements.some(item => item.id === announcement.id)
+        ? currentAnnouncements.map(item => item.id === announcement.id ? announcement : item)
+        : [announcement, ...currentAnnouncements];
+      localStorage.setItem('dz_announcements', JSON.stringify(updatedAnnouncements));
+      return updatedAnnouncements;
+    });
+  };
+
+  const cacheEvaluationTemplatesLocally = (templates: EvaluationTemplate[]) => {
+    setEvaluationTemplates(templates);
+    localStorage.setItem('dz_evaluation_templates', JSON.stringify(templates));
+  };
+
+  const cacheEvaluationResponsesLocally = (responses: EvaluationResponse[]) => {
+    setEvaluationResponses(responses);
+    localStorage.setItem('dz_evaluation_responses', JSON.stringify(responses));
+  };
+
+  const handleItemApiError = (error: unknown) => {
+    const message = error instanceof Error ? error.message : 'Item sync failed';
+    alert(currentLang === 'zh' ? `资料同步失败：${message}` : `Data sync failed: ${message}`);
+  };
+
+  const appendAuditLog = (
+    entry: Omit<AuditLog, 'id' | 'timestamp' | 'actorName'> & {
+      id?: string;
+      timestamp?: string;
+      actorName?: string;
+      actorRole?: User['role'];
+      actorEmail?: string;
+    },
+    actorOverride?: User
+  ) => {
+    const actor = actorOverride || currentUser;
+    const log = createAuditLog(entry, actor);
+    const updatedLogs = prependAuditLog(auditLogs, log);
+    setAuditLogs(updatedLogs);
+    saveState('dz_logs', updatedLogs);
   };
 
   // Switcher callback for testing multiple profiles
@@ -272,15 +488,22 @@ export default function App() {
     }
   };
 
-  const handleVerifyGatePassword = (e?: React.FormEvent) => {
+  const handleVerifyGatePassword = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (enteredGatePassword === adminPassword) {
       if (pendingSwitchUser) {
-        setCurrentUser(pendingSwitchUser);
-        saveState('dz_active_user', pendingSwitchUser);
-        setPendingSwitchUser(null);
-        setEnteredGatePassword('');
-        setGateError(null);
+        try {
+          const session = await authenticateUser(pendingSwitchUser.email, enteredGatePassword);
+          sessionStorage.setItem('dz_session_token', session.token);
+          localStorage.setItem('dz_session_token', session.token);
+          setCurrentUser(session.user);
+          saveState('dz_active_user', session.user);
+          setPendingSwitchUser(null);
+          setEnteredGatePassword('');
+          setGateError(null);
+        } catch (error) {
+          setGateError(error instanceof Error ? error.message : currentLang === 'zh' ? '无法建立安全登入会话。' : 'Unable to create a secure login session.');
+        }
       }
     } else {
       setGateError(currentLang === 'zh' ? '※ 管理员验证密码不正确，请重试或向人事主管查询！' : 'Invalid administrator passcode. Please try again or consult with your unit head.');
@@ -292,27 +515,67 @@ export default function App() {
     saveState('dz_admin_password', newPass);
   };
 
-  const handleLogin = (user: User) => {
+  const handleLogin = (user: User, token?: string) => {
+    if (token) {
+      sessionStorage.setItem('dz_session_token', token);
+      localStorage.setItem('dz_session_token', token);
+    }
     setCurrentUser(user);
     saveState('dz_active_user', user);
+    appendAuditLog({
+      recordId: 'AUTH',
+      recordTitle: 'User Login',
+      staffName: user.name,
+      action: 'Login',
+      actorName: user.name,
+      actorRole: user.role,
+      actorEmail: user.email,
+      remarks: `${user.role.toUpperCase()} account signed in.`
+    }, user);
   };
 
   const handleLogout = () => {
+    if (currentUser) {
+      appendAuditLog({
+        recordId: 'AUTH',
+        recordTitle: 'User Logout',
+        staffName: currentUser.name,
+        action: 'Logout',
+        remarks: `${currentUser.role.toUpperCase()} account signed out.`
+      });
+    }
     setCurrentUser(null);
     localStorage.removeItem('dz_active_user');
     sessionStorage.removeItem('dz_active_user');
+    localStorage.removeItem('dz_session_token');
+    sessionStorage.removeItem('dz_session_token');
   };
 
   const handleAddStaffAccount = (newUser: User) => {
     const updatedUsers = [...users, newUser];
-    setUsers(updatedUsers);
-    saveState('dz_users', updatedUsers);
+    cacheUsersLocally(updatedUsers);
+    void userApi.create(newUser).then(({ item }) => upsertCachedUser(item)).catch(handleItemApiError);
+    appendAuditLog({
+      recordId: newUser.id,
+      recordTitle: `Created account: ${newUser.email}`,
+      staffName: newUser.name,
+      action: 'Manage Account',
+      remarks: `Account created with role ${newUser.role}.`
+    });
   };
 
   const handleUpdateStaffAccount = (id: string, updatedUser: User) => {
+    const oldUser = users.find(user => user.id === id);
     const updated = users.map(u => u.id === id ? updatedUser : u);
-    setUsers(updated);
-    saveState('dz_users', updated);
+    cacheUsersLocally(updated);
+    void userApi.patch(id, updatedUser, oldUser?.version).then(({ item }) => upsertCachedUser(item)).catch(handleItemApiError);
+    appendAuditLog({
+      recordId: id,
+      recordTitle: `Updated account: ${updatedUser.email}`,
+      staffName: updatedUser.name,
+      action: 'Manage Account',
+      remarks: `Account profile updated. Role: ${updatedUser.role}.`
+    });
 
     // If current logged-in user is updated, refresh their state
     if (currentUser && currentUser.id === id) {
@@ -322,9 +585,17 @@ export default function App() {
   };
 
   const handleDeleteStaffAccount = (id: string) => {
+    const deletedUser = users.find(u => u.id === id);
     const updated = users.filter(u => u.id !== id);
-    setUsers(updated);
-    saveState('dz_users', updated);
+    cacheUsersLocally(updated);
+    void userApi.delete(id, deletedUser?.version).catch(handleItemApiError);
+    appendAuditLog({
+      recordId: id,
+      recordTitle: `Deleted account: ${deletedUser?.email || id}`,
+      staffName: deletedUser?.name || 'Unknown account',
+      action: 'Manage Account',
+      remarks: 'Account removed from active user registry.'
+    });
   };
 
   const handleAddDepartment = (newDept: string) => {
@@ -340,6 +611,8 @@ export default function App() {
       staffName: 'System Core',
       action: 'Manage Departments' as any,
       actorName: currentUser?.name || 'HR Admin',
+      actorRole: currentUser?.role,
+      actorEmail: currentUser?.email,
       timestamp: new Date().toLocaleString(),
       remarks: `New administrative unit entered: "${newDept}"`
     };
@@ -355,13 +628,23 @@ export default function App() {
 
     // Dynamic cascade updates to user rosters
     const updatedUsers = users.map(u => u.department === oldDeptName ? { ...u, department: newDeptName } : u);
-    setUsers(updatedUsers);
-    saveState('dz_users', updatedUsers);
+    cacheUsersLocally(updatedUsers);
+    updatedUsers
+      .filter(user => user.department === newDeptName && users.find(existing => existing.id === user.id)?.department === oldDeptName)
+      .forEach(user => {
+        const previous = users.find(existing => existing.id === user.id);
+        void userApi.patch(user.id, user, previous?.version).then(({ item }) => upsertCachedUser(item)).catch(handleItemApiError);
+      });
 
     // Dynamic cascade updates to history records
     const updatedRecords = records.map(r => r.department === oldDeptName ? { ...r, department: newDeptName } : r);
-    setRecords(updatedRecords);
-    saveState('dz_records', updatedRecords);
+    cacheRecordsLocally(updatedRecords);
+    updatedRecords
+      .filter(record => record.department === newDeptName && records.find(existing => existing.id === record.id)?.department === oldDeptName)
+      .forEach(record => {
+        const previous = records.find(existing => existing.id === record.id);
+        void patchRemoteRecord(record.id, record, previous?.version).then(({ record: savedRecord }) => upsertCachedRecord(savedRecord)).catch(handleRecordApiError);
+      });
 
     // Hot session reload if current session is part of this department
     if (currentUser && currentUser.department === oldDeptName) {
@@ -378,6 +661,8 @@ export default function App() {
       staffName: 'System Core',
       action: 'Manage Departments' as any,
       actorName: currentUser?.name || 'HR Admin',
+      actorRole: currentUser?.role,
+      actorEmail: currentUser?.email,
       timestamp: new Date().toLocaleString(),
       remarks: `Averaged department re-tagged. Successfully updated related user logins and prior verified entries.`
     };
@@ -399,6 +684,8 @@ export default function App() {
       staffName: 'System Core',
       action: 'Manage Departments' as any,
       actorName: currentUser?.name || 'HR Admin',
+      actorRole: currentUser?.role,
+      actorEmail: currentUser?.email,
       timestamp: new Date().toLocaleString(),
       remarks: `Department unit permanently cleared from HR active directory registries.`
     };
@@ -409,39 +696,50 @@ export default function App() {
 
   // --- ACTIONS: STAFF ---
   const handleAddOrEditRecord = (
-    newRecord: Omit<TrainingRecord, 'id' | 'staffName' | 'staffEmail' | 'department' | 'submissionDate'> & { id?: string; driveFileId?: string; driveFileUrl?: string }
+    newRecord: Omit<TrainingRecord, 'id' | 'staffName' | 'staffEmail' | 'department' | 'submissionDate'> & {
+      id?: string;
+      storageKey?: string;
+      storageUrl?: string;
+    }
   ) => {
     if (newRecord.id) {
       // EDIT existing
-      const updated = records.map(r => {
-        if (r.id === newRecord.id) {
-          return {
-            ...r,
-            title: newRecord.title,
-            organiser: newRecord.organiser,
-            type: newRecord.type,
-            date: newRecord.date,
-            endDate: newRecord.endDate,
-            duration: newRecord.duration,
-            venue: newRecord.venue,
-            description: newRecord.description,
-            lecturer: newRecord.lecturer,
-            trainingTime: newRecord.trainingTime,
-            fileName: newRecord.fileName || r.fileName,
-            fileSize: newRecord.fileSize || r.fileSize,
-            fileData: newRecord.fileData !== undefined ? newRecord.fileData : r.fileData,
-            driveFileId: newRecord.driveFileId !== undefined ? newRecord.driveFileId : r.driveFileId,
-            driveFileUrl: newRecord.driveFileUrl !== undefined ? newRecord.driveFileUrl : r.driveFileUrl,
-            status: 'Pending Verification' as const // reset to pending on any update
-          };
-        }
-        return r;
+      const existingRecord = records.find(r => r.id === newRecord.id);
+      if (!existingRecord) return;
+      const updatedRecord = stampRecordUpdate({
+        ...existingRecord,
+        title: newRecord.title,
+        organiser: newRecord.organiser,
+        type: newRecord.type,
+        date: newRecord.date,
+        endDate: newRecord.endDate,
+        duration: newRecord.duration,
+        venue: newRecord.venue,
+        description: newRecord.description,
+        skillArea: newRecord.skillArea,
+        lecturer: newRecord.lecturer,
+        trainingTime: newRecord.trainingTime,
+        fileName: newRecord.fileName || existingRecord.fileName,
+        fileSize: newRecord.fileSize || existingRecord.fileSize,
+        fileData: newRecord.fileData !== undefined ? newRecord.fileData : existingRecord.fileData,
+        storageKey: newRecord.storageKey !== undefined ? newRecord.storageKey : existingRecord.storageKey,
+        storageUrl: newRecord.storageUrl !== undefined ? newRecord.storageUrl : existingRecord.storageUrl,
+        status: 'Pending Verification' as const
       });
-      setRecords(updated);
-      saveState('dz_records', updated);
+      cacheRecordsLocally(records.map(r => r.id === newRecord.id ? updatedRecord : r));
+      void patchRemoteRecord(newRecord.id, updatedRecord, existingRecord.version).then(({ record }) => {
+        upsertCachedRecord(record);
+      }).catch(handleRecordApiError);
+      appendAuditLog({
+        recordId: newRecord.id,
+        recordTitle: newRecord.title,
+        staffName: currentUser.name,
+        action: 'Submit Record',
+        remarks: `Staff edited training record and resubmitted for verification. Previous title: ${existingRecord?.title || 'N/A'}.`
+      });
     } else {
       // CREATE brand new
-      const recordToAdd: TrainingRecord = {
+      const recordToAdd: TrainingRecord = stampRecordUpdate({
         id: `rec-${Date.now()}`,
         staffName: currentUser.name,
         staffEmail: currentUser.email,
@@ -454,26 +752,44 @@ export default function App() {
         duration: newRecord.duration,
         venue: newRecord.venue,
         description: newRecord.description,
+        skillArea: newRecord.skillArea,
         lecturer: newRecord.lecturer,
         trainingTime: newRecord.trainingTime,
         fileName: newRecord.fileName || 'credential_certificate.pdf',
         fileSize: newRecord.fileSize || '380 KB',
         fileData: newRecord.fileData,
-        driveFileId: newRecord.driveFileId,
-        driveFileUrl: newRecord.driveFileUrl,
+        storageKey: newRecord.storageKey,
+        storageUrl: newRecord.storageUrl,
         submissionDate: new Date().toISOString().split('T')[0],
         status: 'Pending Verification'
-      };
+      });
       const updated = [recordToAdd, ...records];
-      setRecords(updated);
-      saveState('dz_records', updated);
+      cacheRecordsLocally(updated);
+      void createRemoteRecord(recordToAdd).then(({ record }) => {
+        upsertCachedRecord(record);
+      }).catch(handleRecordApiError);
+      appendAuditLog({
+        recordId: recordToAdd.id,
+        recordTitle: recordToAdd.title,
+        staffName: recordToAdd.staffName,
+        action: 'Submit Record',
+        remarks: `Staff submitted a training record for HR verification. Duration: ${recordToAdd.duration} hours.`
+      });
     }
   };
 
   const handleDeleteRecord = (id: string) => {
+    const deletedRecord = records.find(r => r.id === id);
     const filtered = records.filter(r => r.id !== id);
-    setRecords(filtered);
-    saveState('dz_records', filtered);
+    cacheRecordsLocally(filtered);
+    void deleteRemoteRecord(id, deletedRecord?.version).catch(handleRecordApiError);
+    appendAuditLog({
+      recordId: id,
+      recordTitle: deletedRecord?.title || id,
+      staffName: deletedRecord?.staffName || currentUser.name,
+      action: 'Delete Record',
+      remarks: `Training record deleted by ${currentUser.role}.`
+    });
   };
 
   // --- ACTIONS: HR ADMIN VERIFICATION ---
@@ -481,13 +797,18 @@ export default function App() {
     id: string, 
     status: 'Verified' | 'Rejected', 
     remarks: string,
-    adjustedHours?: number,
-    driveFileId?: string,
-    driveFileUrl?: string
+    adjustedHours?: number
   ) => {
     // Audit actions
     const oldRecord = records.find(r => r.id === id);
     if (!oldRecord) return;
+    const finalRemarks = remarks.trim();
+    if (status === 'Rejected' && !finalRemarks) {
+      alert(currentLang === 'zh'
+        ? 'HR 驳回职员培训申报时必须填写原因。'
+        : 'HR must enter a rejection reason before returning a staff training submission.');
+      return;
+    }
 
     const actionText = status === 'Verified' ? 'Verify' : 'Reject';
 
@@ -498,8 +819,10 @@ export default function App() {
       staffName: oldRecord.staffName,
       action: actionText as any,
       actorName: currentUser.name,
+      actorRole: currentUser.role,
+      actorEmail: currentUser.email,
       timestamp: new Date().toLocaleString(),
-      remarks
+      remarks: finalRemarks
     };
 
     const updatedLogs = [log, ...auditLogs];
@@ -513,10 +836,10 @@ export default function App() {
       titleZh: status === 'Rejected' ? '❌ 申报审核未通过（学时申请已退回）' : '✅ 申报学时已被通过入账！',
       titleEn: status === 'Rejected' ? '❌ Submission Rejected (Returned for Correction)' : '✅ Submission Approved and Verified!',
       messageZh: status === 'Rejected' 
-        ? `您的培训学时申请《${oldRecord.title}》已被管理员退回。审查意见：${remarks || '无，请核对信息重新提报。'}`
+        ? `您的培训学时申请《${oldRecord.title}》已被管理员退回。审查意见：${finalRemarks}`
         : `您的培训学时申请《${oldRecord.title}》已被管理员审核通过。`,
       messageEn: status === 'Rejected' 
-        ? `Your claim for "${oldRecord.title}" was returned by the HR Admin. Remarks: "${remarks || 'None. Please check description.'}"`
+        ? `Your claim for "${oldRecord.title}" was returned by the HR Admin. Remarks: "${finalRemarks}"`
         : `Your claim for "${oldRecord.title}" was verified and approved by the HR Admin.`,
       recordId: id,
       recordTitle: oldRecord.title,
@@ -532,31 +855,45 @@ export default function App() {
     const updatedRecords = records.map(r => {
       if (r.id === id) {
         return {
-          ...r,
-          status: status === 'Verified' ? 'Verified' as const : 'Rejected' as const,
-          remarks,
-          duration: adjustedHours !== undefined ? adjustedHours : r.duration,
-          driveFileId: driveFileId !== undefined ? driveFileId : r.driveFileId,
-          driveFileUrl: driveFileUrl !== undefined ? driveFileUrl : r.driveFileUrl
+          ...applyRecordVerification(r, status === 'Verified' ? 'Verified' : 'Rejected', finalRemarks, adjustedHours)
         };
       }
       return r;
     });
 
-    setRecords(updatedRecords);
-    saveState('dz_records', updatedRecords);
+    const verifiedRecord = updatedRecords.find(record => record.id === id);
+    cacheRecordsLocally(updatedRecords);
+    if (verifiedRecord) {
+      void patchRemoteRecord(id, verifiedRecord, oldRecord.version).then(({ record }) => {
+        upsertCachedRecord(record);
+      }).catch(handleRecordApiError);
+    }
   };
 
   const handleMarkNotificationsRead = (email: string) => {
     const updated = notifications.map(n => n.userEmail.toLowerCase() === email.toLowerCase() ? { ...n, isRead: true } : n);
     setNotifications(updated);
     saveState('dz_notifications', updated);
+    appendAuditLog({
+      recordId: 'NOTIFICATIONS',
+      recordTitle: 'Notifications marked as read',
+      staffName: currentUser.name,
+      action: 'Notification',
+      remarks: `Notifications marked as read for ${email}.`
+    });
   };
 
   const handleClearNotifications = (email: string) => {
     const updated = notifications.filter(n => n.userEmail.toLowerCase() !== email.toLowerCase());
     setNotifications(updated);
     saveState('dz_notifications', updated);
+    appendAuditLog({
+      recordId: 'NOTIFICATIONS',
+      recordTitle: 'Notifications cleared',
+      staffName: currentUser.name,
+      action: 'Notification',
+      remarks: `Notifications cleared for ${email}.`
+    });
   };
 
   // Direct edit incorrect training data by Admin when necessary
@@ -571,6 +908,8 @@ export default function App() {
       staffName: oldRecord.staffName,
       action: 'Edit Data',
       actorName: currentUser.currentUser?.name || currentUser.name,
+      actorRole: currentUser.role,
+      actorEmail: currentUser.email,
       timestamp: new Date().toLocaleString(),
       remarks: `Direct data correction: Duration altered to ${updatedFields.duration}h`
     };
@@ -583,19 +922,29 @@ export default function App() {
       if (r.id === id) {
         return {
           ...r,
-          ...updatedFields
+          ...updatedFields,
+          updatedAt: new Date().toISOString()
         };
       }
       return r;
     });
-    setRecords(updated);
-    saveState('dz_records', updated);
+    const editedRecord = updated.find(record => record.id === id);
+    cacheRecordsLocally(updated);
+    if (editedRecord) {
+      void patchRemoteRecord(id, editedRecord, oldRecord.version).then(({ record }) => {
+        upsertCachedRecord(record);
+      }).catch(handleRecordApiError);
+    }
   };
 
   const handleAddRecordsByAdmin = (newRecords: TrainingRecord[]) => {
     const updated = [...newRecords, ...records];
-    setRecords(updated);
-    saveState('dz_records', updated);
+    cacheRecordsLocally(updated);
+    newRecords.forEach(record => {
+      void createRemoteRecord(record).then(({ record: savedRecord }) => {
+        upsertCachedRecord(savedRecord);
+      }).catch(handleRecordApiError);
+    });
 
     // Create audit logs for each record
     let updatedLogs = [...auditLogs];
@@ -607,6 +956,8 @@ export default function App() {
         staffName: rec.staffName,
         action: 'Verify',
         actorName: currentUser?.name || 'HR Admin',
+        actorRole: currentUser?.role,
+        actorEmail: currentUser?.email,
         timestamp: new Date().toLocaleString(),
         remarks: 'Admin Direct Entry / Bulk Entry'
       };
@@ -644,13 +995,69 @@ export default function App() {
   };
 
   // --- ACTIONS: ANNOUNCEMENTS ---
+  const createMandatoryAnnouncementNotifications = (
+    announcement: TrainingAnnouncement,
+    existingNotifications: AppNotification[]
+  ) => {
+    if (!announcement.isMandatory || !announcement.assignedStaff?.length) {
+      return existingNotifications;
+    }
+
+    const notificationBaseId = `mandatory-ann-${announcement.id}`;
+    const remainingNotifications = existingNotifications.filter(
+      notification => notification.recordId !== notificationBaseId
+    );
+    const assignmentNotifications: AppNotification[] = announcement.assignedStaff.map((staff) => ({
+      id: `notif-${notificationBaseId}-${staff.email}-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+      userEmail: staff.email,
+      titleZh: '📌 HR 指定必修培训',
+      titleEn: '📌 Mandatory Training Assigned',
+      messageZh: `HR 已指定您参加培训《${announcement.title}》。请进入“最新培训资讯”接受或拒绝，并在拒绝时填写原因。`,
+      messageEn: `HR assigned you to mandatory training "${announcement.title}". Please open Upcoming Opportunities to accept or reject with a reason.`,
+      recordId: notificationBaseId,
+      recordTitle: announcement.title,
+      timestamp: new Date().toLocaleString(),
+      isRead: false,
+      type: 'general'
+    }));
+
+    return [...assignmentNotifications, ...remainingNotifications];
+  };
+
+  const sendMandatoryAnnouncementEmails = (announcement: TrainingAnnouncement) => {
+    if (!announcement.isMandatory || !announcement.assignedStaff?.length) {
+      return;
+    }
+
+    void sendMandatoryAnnouncementEmail({
+      subject: `Mandatory training assigned: ${announcement.title}`,
+      title: announcement.title,
+      date: announcement.date,
+      time: announcement.time,
+      venue: announcement.venue,
+      deadline: announcement.deadline,
+      recipients: announcement.assignedStaff.map((staff) => ({
+        email: staff.email,
+        name: staff.name,
+        chineseName: staff.chineseName,
+      })),
+    }).then((result) => {
+      if (result.skipped > 0) {
+        console.warn(`Mandatory announcement email skipped for ${result.skipped} recipient(s): ${result.reason || 'provider unavailable'}`);
+      }
+    }).catch((error) => {
+      console.error('Mandatory announcement email delivery failed:', error);
+    });
+  };
+
   const handleAddOrEditAnnouncement = (
     newAnn: Omit<TrainingAnnouncement, 'id'> & { id?: string }
   ) => {
     if (newAnn.id) {
+      let updatedAnnouncement: TrainingAnnouncement | null = null;
       const updated = announcements.map(a => {
         if (a.id === newAnn.id) {
-          return {
+          updatedAnnouncement = {
             ...a,
             title: newAnn.title,
             date: newAnn.date,
@@ -659,45 +1066,101 @@ export default function App() {
             organiser: newAnn.organiser,
             targetParticipants: newAnn.targetParticipants,
             category: newAnn.category,
+            skillArea: newAnn.skillArea,
+            capacityLimit: newAnn.capacityLimit,
+            isMandatory: newAnn.isMandatory,
+            evaluationTemplateId: newAnn.evaluationTemplateId,
+            evaluationPushedAt: newAnn.evaluationPushedAt ?? a.evaluationPushedAt,
+            isCourseCompleted: newAnn.isCourseCompleted ?? a.isCourseCompleted,
+            assignedStaff: newAnn.assignedStaff,
             deadline: newAnn.deadline,
             registrationLink: newAnn.registrationLink,
             contactPerson: newAnn.contactPerson,
             description: newAnn.description
           };
+          return updatedAnnouncement;
         }
         return a;
       });
-      setAnnouncements(updated);
-      saveState('dz_announcements', updated);
+      cacheAnnouncementsLocally(updated);
+      if (updatedAnnouncement) {
+        void announcementApi.patch(updatedAnnouncement.id, updatedAnnouncement, announcements.find(item => item.id === updatedAnnouncement!.id)?.version)
+          .then(({ item }) => upsertCachedAnnouncement(item))
+          .catch(handleItemApiError);
+        const updatedNotifications = createMandatoryAnnouncementNotifications(updatedAnnouncement, notifications);
+        setNotifications(updatedNotifications);
+        saveState('dz_notifications', updatedNotifications);
+        sendMandatoryAnnouncementEmails(updatedAnnouncement);
+        appendAuditLog({
+          recordId: updatedAnnouncement.id,
+          recordTitle: updatedAnnouncement.title,
+          staffName: 'Course participants',
+          action: 'Manage Announcement',
+          remarks: `Training announcement updated. Mandatory: ${updatedAnnouncement.isMandatory ? 'Yes' : 'No'}.`
+        });
+      }
     } else {
       const annToAdd: TrainingAnnouncement = {
         ...newAnn,
         id: `ann-${Date.now()}`
       };
       const updated = [annToAdd, ...announcements];
-      setAnnouncements(updated);
-      saveState('dz_announcements', updated);
+      cacheAnnouncementsLocally(updated);
+      void announcementApi.create(annToAdd).then(({ item }) => upsertCachedAnnouncement(item)).catch(handleItemApiError);
+      const updatedNotifications = createMandatoryAnnouncementNotifications(annToAdd, notifications);
+      setNotifications(updatedNotifications);
+      saveState('dz_notifications', updatedNotifications);
+      sendMandatoryAnnouncementEmails(annToAdd);
+      appendAuditLog({
+        recordId: annToAdd.id,
+        recordTitle: annToAdd.title,
+        staffName: 'Course participants',
+        action: 'Manage Announcement',
+        remarks: `Training announcement published. Mandatory: ${annToAdd.isMandatory ? 'Yes' : 'No'}.`
+      });
     }
   };
 
   const handleArchiveAnnouncement = (id: string) => {
+    const targetAnnouncement = announcements.find(a => a.id === id);
     const updated = announcements.map(a => {
       if (a.id === id) {
         return { ...a, isArchived: !a.isArchived };
       }
       return a;
     });
-    setAnnouncements(updated);
-    saveState('dz_announcements', updated);
+    const archivedAnnouncement = updated.find(item => item.id === id);
+    cacheAnnouncementsLocally(updated);
+    if (archivedAnnouncement) {
+      void announcementApi.patch(id, archivedAnnouncement, targetAnnouncement?.version)
+        .then(({ item }) => upsertCachedAnnouncement(item))
+        .catch(handleItemApiError);
+    }
+    appendAuditLog({
+      recordId: id,
+      recordTitle: targetAnnouncement?.title || id,
+      staffName: 'Course participants',
+      action: 'Manage Announcement',
+      remarks: `Training announcement ${targetAnnouncement?.isArchived ? 'restored' : 'archived'}.`
+    });
   };
 
   const handleDeleteAnnouncement = (id: string) => {
+    const deletedAnnouncement = announcements.find(a => a.id === id);
     const filtered = announcements.filter(a => a.id !== id);
-    setAnnouncements(filtered);
-    saveState('dz_announcements', filtered);
+    cacheAnnouncementsLocally(filtered);
+    void announcementApi.delete(id, deletedAnnouncement?.version).catch(handleItemApiError);
+    appendAuditLog({
+      recordId: id,
+      recordTitle: deletedAnnouncement?.title || id,
+      staffName: 'Course participants',
+      action: 'Manage Announcement',
+      remarks: 'Training announcement deleted.'
+    });
   };
 
   const handleRegisterAnnouncement = (annId: string, user: User, isRegistering: boolean) => {
+    const targetAnnouncement = announcements.find(a => a.id === annId);
     const updated = announcements.map(a => {
       if (a.id === annId) {
         const currentStaffList = a.registeredStaff || [];
@@ -713,6 +1176,7 @@ export default function App() {
               name: user.name,
               chineseName: user.chineseName,
               department: user.department,
+              staffNo: user.staffNo,
               timestamp: new Date().toLocaleString()
             }
           ];
@@ -726,8 +1190,166 @@ export default function App() {
       }
       return a;
     });
-    setAnnouncements(updated);
-    saveState('dz_announcements', updated);
+    const updatedAnnouncement = updated.find(item => item.id === annId);
+    cacheAnnouncementsLocally(updated);
+    if (updatedAnnouncement) {
+      void announcementApi.patch(annId, updatedAnnouncement, targetAnnouncement?.version)
+        .then(({ item }) => upsertCachedAnnouncement(item))
+        .catch(handleItemApiError);
+    }
+    appendAuditLog({
+      recordId: annId,
+      recordTitle: targetAnnouncement?.title || annId,
+      staffName: user.name,
+      action: 'Register Training',
+      actorName: user.name,
+      actorRole: user.role,
+      actorEmail: user.email,
+      remarks: `${user.name} ${isRegistering ? 'registered for' : 'withdrew from'} this training announcement.`
+    }, user);
+  };
+
+  const handleRespondAnnouncementAssignment = (
+    annId: string,
+    user: User,
+    status: 'Accepted' | 'Rejected',
+    reason?: string
+  ) => {
+    const updated = announcements.map(a => {
+      if (a.id !== annId) return a;
+      return updateMandatoryAssignmentResponse(a, user, status, reason);
+    });
+    const previousAnnouncement = announcements.find(item => item.id === annId);
+    const updatedAnnouncement = updated.find(item => item.id === annId);
+    cacheAnnouncementsLocally(updated);
+    if (updatedAnnouncement) {
+      void announcementApi.patch(annId, updatedAnnouncement, previousAnnouncement?.version)
+        .then(({ item }) => upsertCachedAnnouncement(item))
+        .catch(handleItemApiError);
+    }
+    appendAuditLog({
+      recordId: annId,
+      recordTitle: announcements.find(a => a.id === annId)?.title || annId,
+      staffName: user.name,
+      action: 'Mandatory Response',
+      actorName: user.name,
+      actorRole: user.role,
+      actorEmail: user.email,
+      remarks: `Mandatory training response: ${status}${reason ? `; reason: ${reason}` : ''}.`
+    }, user);
+  };
+
+  const handleSaveEvaluationTemplates = (templates: EvaluationTemplate[]) => {
+    const previousIds = new Set(evaluationTemplates.map(template => template.id));
+    const nextIds = new Set(templates.map(template => template.id));
+    cacheEvaluationTemplatesLocally(templates);
+    templates.forEach((template) => {
+      const previous = evaluationTemplates.find(item => item.id === template.id);
+      const request = previousIds.has(template.id)
+        ? evaluationTemplateApi.patch(template.id, template, previous?.version)
+        : evaluationTemplateApi.create(template);
+      void request.catch(handleItemApiError);
+    });
+    evaluationTemplates
+      .filter(template => !nextIds.has(template.id))
+      .forEach(template => {
+        void evaluationTemplateApi.delete(template.id, template.version).catch(handleItemApiError);
+      });
+    appendAuditLog({
+      recordId: 'EVALUATION_TEMPLATES',
+      recordTitle: 'Evaluation Template Settings',
+      staffName: 'Course participants',
+      action: 'Manage Announcement',
+      remarks: `Evaluation templates saved. Total templates: ${templates.length}.`
+    });
+  };
+
+  const handleSubmitEvaluationResponse = (response: EvaluationResponse) => {
+    const updated = upsertEvaluationResponse(evaluationResponses, response);
+    cacheEvaluationResponsesLocally(updated);
+    const previous = evaluationResponses.find(item =>
+      item.announcementId === response.announcementId &&
+      item.staffEmail.toLowerCase() === response.staffEmail.toLowerCase()
+    );
+    const request = previous
+      ? evaluationResponseApi.patch(previous.id, response, previous.version)
+      : evaluationResponseApi.create(response);
+    void request.catch(handleItemApiError);
+    appendAuditLog({
+      recordId: response.announcementId,
+      recordTitle: response.announcementTitle,
+      staffName: response.staffName,
+      action: 'Submit Evaluation',
+      actorName: response.staffName,
+      actorRole: 'staff',
+      actorEmail: response.staffEmail,
+      remarks: 'Staff submitted course evaluation response.'
+    });
+  };
+
+  const getEvaluationTargetStaff = (announcement: TrainingAnnouncement) => {
+    const source = announcement.isMandatory && announcement.assignedStaff?.length
+      ? announcement.assignedStaff.filter(staff => staff.status !== 'Rejected')
+      : announcement.registeredStaff || [];
+    return source.map((staff) => ({
+      email: staff.email,
+      name: staff.name,
+      chineseName: staff.chineseName,
+      department: staff.department,
+      staffNo: staff.staffNo,
+    }));
+  };
+
+  const handlePushEvaluationForAnnouncement = (announcementId: string) => {
+    const targetAnnouncement = announcements.find(ann => ann.id === announcementId);
+    if (!targetAnnouncement || !targetAnnouncement.evaluationTemplateId) return;
+
+    const pushedAt = new Date().toLocaleString();
+    const targetStaff = getEvaluationTargetStaff(targetAnnouncement);
+    const updatedAnnouncements = announcements.map(ann => ann.id === announcementId
+      ? {
+          ...ann,
+          isCourseCompleted: true,
+          evaluationPushedAt: pushedAt,
+          evaluationDistributedCount: targetStaff.length,
+          evaluationRecipientEmails: targetStaff.map(staff => staff.email.toLowerCase())
+        }
+      : ann
+    );
+    const updatedAnnouncement = updatedAnnouncements.find(item => item.id === announcementId);
+    cacheAnnouncementsLocally(updatedAnnouncements);
+    if (updatedAnnouncement) {
+      void announcementApi.patch(announcementId, updatedAnnouncement, targetAnnouncement.version)
+        .then(({ item }) => upsertCachedAnnouncement(item))
+        .catch(handleItemApiError);
+    }
+
+    const existingWithoutCourseEval = notifications.filter(
+      notification => notification.recordId !== `eval-${announcementId}`
+    );
+    const evaluationNotifications: AppNotification[] = targetStaff.map((staff) => ({
+      id: `notif-eval-${announcementId}-${staff.email}-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+      userEmail: staff.email,
+      titleZh: '📝 培训评价表待填写',
+      titleEn: '📝 Training Evaluation Pending',
+      messageZh: `课程《${targetAnnouncement.title}》已完成。请进入“最新培训资讯”填写培训评价表。`,
+      messageEn: `Course "${targetAnnouncement.title}" has been completed. Please open Upcoming Opportunities to submit the evaluation form.`,
+      recordId: `eval-${announcementId}`,
+      recordTitle: targetAnnouncement.title,
+      timestamp: pushedAt,
+      isRead: false,
+      type: 'general'
+    }));
+    const updatedNotifications = [...evaluationNotifications, ...existingWithoutCourseEval];
+    setNotifications(updatedNotifications);
+    saveState('dz_notifications', updatedNotifications);
+    appendAuditLog({
+      recordId: announcementId,
+      recordTitle: targetAnnouncement.title,
+      staffName: 'Evaluation recipients',
+      action: 'Push Evaluation',
+      remarks: `Evaluation form pushed to ${targetStaff.length} staff member(s).`
+    });
   };
 
   // --- ACTIONS: POLICIES ---
@@ -743,6 +1365,13 @@ export default function App() {
     });
     setPolicies(updated);
     saveState('dz_policies', updated);
+    appendAuditLog({
+      recordId: id,
+      recordTitle: 'Training Policy',
+      staffName: 'All accounts',
+      action: 'Update Policy',
+      remarks: `Policy section updated: ${id}.`
+    });
   };
 
   const t = TRANSLATIONS[currentLang];
@@ -837,6 +1466,8 @@ export default function App() {
                 onEditRecordByAdmin={handleEditRecordByAdmin}
                 onAddRecordsByAdmin={handleAddRecordsByAdmin}
                 auditLogs={auditLogs}
+                evaluationTemplates={evaluationTemplates}
+                onSaveEvaluationTemplates={handleSaveEvaluationTemplates}
                 adminPassword={adminPassword}
                 onUpdateAdminPassword={handleUpdateAdminPassword}
                 onAddStaffAccount={handleAddStaffAccount}
@@ -846,10 +1477,6 @@ export default function App() {
                 onAddDepartment={handleAddDepartment}
                 onUpdateDepartment={handleUpdateDepartment}
                 onDeleteDepartment={handleDeleteDepartment}
-                googleUser={googleUser}
-                googleToken={googleToken}
-                connectGoogleDrive={connectGoogleDrive}
-                disconnectGoogleDrive={disconnectGoogleDrive}
               />
             ) : (
               <StaffDashboard 
@@ -862,10 +1489,6 @@ export default function App() {
                 notifications={notifications}
                 onMarkNotificationsRead={handleMarkNotificationsRead}
                 onClearNotifications={handleClearNotifications}
-                googleUser={googleUser}
-                googleToken={googleToken}
-                connectGoogleDrive={connectGoogleDrive}
-                disconnectGoogleDrive={disconnectGoogleDrive}
               />
             )
           )}
@@ -874,11 +1497,17 @@ export default function App() {
             <AnnouncementManager 
               currentLang={currentLang}
               currentUser={currentUser}
+              users={users}
               announcements={announcements}
+              evaluationTemplates={evaluationTemplates}
+              evaluationResponses={evaluationResponses}
               onAddAnnouncement={handleAddOrEditAnnouncement}
               onArchiveAnnouncement={handleArchiveAnnouncement}
               onDeleteAnnouncement={handleDeleteAnnouncement}
               onRegisterAnnouncement={handleRegisterAnnouncement}
+              onRespondAnnouncementAssignment={handleRespondAnnouncementAssignment}
+              onSubmitEvaluationResponse={handleSubmitEvaluationResponse}
+              onPushEvaluation={handlePushEvaluationForAnnouncement}
             />
           )}
 
@@ -898,6 +1527,9 @@ export default function App() {
               records={records}
               users={users}
               pointRule={pointRule}
+              announcements={announcements}
+              evaluationTemplates={evaluationTemplates}
+              evaluationResponses={evaluationResponses}
             />
           )}
 
@@ -962,7 +1594,7 @@ export default function App() {
                   </div>
                   <div>
                     <div className="font-extrabold text-slate-800 text-xs">
-                      {pendingSwitchUser.chineseName} ({pendingSwitchUser.name})
+                      {getUserDisplayName(pendingSwitchUser, currentLang)}
                     </div>
                     <div className="text-[10px] text-slate-400 font-mono font-bold">
                       {pendingSwitchUser.email} • {currentLang === 'zh' ? '人事处管理员' : 'HR Unit Admin'}

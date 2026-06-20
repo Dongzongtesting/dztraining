@@ -2,6 +2,7 @@ export type TrainingType = string;
 
 export interface User {
   id: string;
+  version?: number;
   name: string;
   chineseName: string;
   email: string;
@@ -14,6 +15,7 @@ export interface User {
 
 export interface TrainingRecord {
   id: string;
+  version?: number;
   staffName: string;
   staffEmail: string;
   department: string;
@@ -25,20 +27,25 @@ export interface TrainingRecord {
   duration: number; // in hours
   venue: string;
   description: string;
+  skillArea?: string;
   lecturer?: string; // Instructor/Trainer/Speaker identity string
   trainingTime?: string; // Course duration structure description e.g., "09:00 - 12:00, 14:00 - 17:00"
   fileName?: string;
   fileSize?: string;
   fileData?: string; // simulation of file preview
-  driveFileId?: string; // Real Google Drive file ID
-  driveFileUrl?: string; // Real Google Drive file viewing link
+  storageKey?: string; // Cloudflare KV object key
+  storageUrl?: string; // Application file URL backed by KV
+  driveFileId?: string; // Legacy external-storage identifier
+  driveFileUrl?: string; // Legacy attachment URL retained for old records
   submissionDate: string;
   status: 'Pending Verification' | 'Verified' | 'Rejected';
   remarks?: string;
+  updatedAt?: string;
 }
 
 export interface TrainingAnnouncement {
   id: string;
+  version?: number;
   title: string;
   date: string;
   time: string;
@@ -50,9 +57,57 @@ export interface TrainingAnnouncement {
   registrationLink: string;
   contactPerson: string;
   description: string;
+  skillArea?: string;
+  capacityLimit?: number;
+  isMandatory?: boolean;
+  evaluationTemplateId?: string;
+  evaluationPushedAt?: string;
+  evaluationDistributedCount?: number;
+  evaluationRecipientEmails?: string[];
+  isCourseCompleted?: boolean;
   fileName?: string;
   isArchived: boolean;
-  registeredStaff?: { email: string; name: string; chineseName?: string; department: string; timestamp: string }[];
+  registeredStaff?: { email: string; name: string; chineseName?: string; department: string; staffNo?: string; timestamp: string }[];
+  assignedStaff?: {
+    email: string;
+    name: string;
+    chineseName?: string;
+    department?: string;
+    staffNo?: string;
+    status: 'Assigned' | 'Accepted' | 'Rejected';
+    reason?: string;
+    timestamp: string;
+    responseTimestamp?: string;
+  }[];
+}
+
+export interface EvaluationQuestion {
+  id: string;
+  prompt: string;
+  type: 'rating' | 'text';
+}
+
+export interface EvaluationTemplate {
+  id: string;
+  version?: number;
+  title: string;
+  description?: string;
+  questions: EvaluationQuestion[];
+  createdAt: string;
+}
+
+export interface EvaluationResponse {
+  id: string;
+  version?: number;
+  announcementId: string;
+  announcementTitle: string;
+  templateId: string;
+  staffEmail: string;
+  staffName: string;
+  staffNo?: string;
+  department?: string;
+  answers: Record<string, string | number>;
+  submittedAt: string;
 }
 
 export interface PolicySection {
@@ -73,8 +128,28 @@ export interface AuditLog {
   recordId: string;
   recordTitle: string;
   staffName: string;
-  action: 'Verify' | 'Reject' | 'Request Correction' | 'Edit Data';
+  action:
+    | 'Verify'
+    | 'Reject'
+    | 'Request Correction'
+    | 'Edit Data'
+    | 'Submit Record'
+    | 'Delete Record'
+    | 'Manage Account'
+    | 'Manage Departments'
+    | 'Manage Announcement'
+    | 'Register Training'
+    | 'Mandatory Response'
+    | 'Submit Evaluation'
+    | 'Push Evaluation'
+    | 'Notification'
+    | 'Login'
+    | 'Logout'
+    | 'Update Policy'
+    | 'System Activity';
   actorName: string;
+  actorRole?: User['role'];
+  actorEmail?: string;
   timestamp: string;
   remarks: string;
 }

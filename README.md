@@ -18,3 +18,9 @@ View your app in AI Studio: https://ai.studio/apps/ba5ae4c4-98a3-4957-9fac-7c772
 2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
 3. Run the app:
    `npm run dev`
+
+## Online deployment
+
+The repository includes a Cloudflare Pages Functions backend, D1 migrations,
+and Workers KV file storage support. See [DEPLOYMENT.md](DEPLOYMENT.md) for
+provisioning, local cloud testing, and deployment commands.

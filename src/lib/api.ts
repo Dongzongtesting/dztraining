@@ -1,0 +1,157 @@
+import type {
+  AppNotification,
+  AuditLog,
+  EvaluationResponse,
+  EvaluationTemplate,
+  PointRule,
+  PolicySection,
+  TrainingAnnouncement,
+  TrainingRecord,
+  User,
+} from '../types';
+
+export interface AppState {
+  initialized: boolean;
+  users: User[];
+  records: TrainingRecord[];
+  announcements: TrainingAnnouncement[];
+  policies: PolicySection[];
+  departments: string[];
+  logs: AuditLog[];
+  notifications: AppNotification[];
+  evaluationTemplates: EvaluationTemplate[];
+  evaluationResponses: EvaluationResponse[];
+  pointRule: PointRule | null;
+  adminPassword: string | null;
+}
+
+export type RemoteCollection =
+  | 'users'
+  | 'records'
+  | 'announcements'
+  | 'policies'
+  | 'departments'
+  | 'logs'
+  | 'notifications'
+  | 'evaluationTemplates'
+  | 'evaluationResponses'
+  | 'pointRule'
+  | 'adminPassword';
+
+const getSessionToken = () =>
+  sessionStorage.getItem('dz_session_token') || localStorage.getItem('dz_session_token') || '';
+
+const request = async <T>(url: string, options?: RequestInit): Promise<T> => {
+  const headers = new Headers(options?.headers);
+  const sessionToken = getSessionToken();
+  if (sessionToken) {
+    headers.set('authorization', `Bearer ${sessionToken}`);
+  }
+
+  const response = await fetch(url, {
+    ...options,
+    headers,
+  });
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(detail?.error || `Request failed (${response.status})`);
+  }
+  return response.json() as Promise<T>;
+};
+
+export const fetchAppState = () => request<AppState>('/api/state');
+
+export const authenticateUser = (email: string, password: string) =>
+  request<{ ok: true; user: User; token: string; expiresAt: number }>('/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+
+export const saveRemoteCollection = (name: RemoteCollection, value: unknown) =>
+  request<{ ok: true }>(`/api/state/${name}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(value),
+  });
+
+export const createRemoteRecord = (record: TrainingRecord) =>
+  request<{ ok: true; record: TrainingRecord }>('/api/records', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(record),
+  });
+
+export const patchRemoteRecord = (id: string, patch: Partial<TrainingRecord>, expectedVersion?: number) =>
+  request<{ ok: true; record: TrainingRecord }>(`/api/records/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ patch, expectedVersion }),
+  });
+
+export const deleteRemoteRecord = (id: string, expectedVersion?: number) =>
+  request<{ ok: true }>(`/api/records/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ expectedVersion }),
+  });
+
+const createItemApi = <T extends { id: string }>(resource: string) => ({
+  create: (item: T) =>
+    request<{ ok: true; item: T }>(`/api/${resource}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(item),
+    }),
+  patch: (id: string, patch: Partial<T>, expectedVersion?: number) =>
+    request<{ ok: true; item: T }>(`/api/${resource}/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ patch, expectedVersion }),
+    }),
+  delete: (id: string, expectedVersion?: number) =>
+    request<{ ok: true }>(`/api/${resource}/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ expectedVersion }),
+    }),
+});
+
+export const userApi = createItemApi<User>('users');
+export const announcementApi = createItemApi<TrainingAnnouncement>('announcements');
+export const evaluationTemplateApi = createItemApi<EvaluationTemplate>('evaluation-templates');
+export const evaluationResponseApi = createItemApi<EvaluationResponse>('evaluation-responses');
+
+export const fetchBackup = () =>
+  request<AppState & { exportedAt: string; backupVersion: string }>('/api/backup');
+
+export const uploadAttachment = async (file: File) =>
+  request<{
+    key: string;
+    url: string;
+    name: string;
+    size: number;
+    contentType: string;
+  }>('/api/files', {
+    method: 'POST',
+    headers: {
+      'content-type': file.type || 'application/octet-stream',
+      'x-file-name': file.name,
+    },
+    body: file,
+  });
+
+export const sendMandatoryAnnouncementEmail = (payload: {
+  subject: string;
+  title: string;
+  date: string;
+  time: string;
+  venue: string;
+  deadline: string;
+  recipients: Array<{ email?: string; name?: string; chineseName?: string }>;
+}) =>
+  request<{ ok: true; sent: number; skipped: number; reason?: string }>('/api/email/mandatory-announcement', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });

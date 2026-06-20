@@ -2,26 +2,30 @@ import React, { useState, useRef, useEffect } from 'react';
 import { TRANSLATIONS, Language } from '../translations';
 import { User, TrainingRecord, TrainingType, PointRule, AppNotification } from '../types';
 import { getCategories, getCategoryLabel, CourseCategory } from '../utils/categories';
+import { getSkillAreas, getSkillAreaLabel } from '../utils/skillAreas';
 import { 
   FileCheck, Clock, Award, AlertCircle, FilePlus, ChevronRight, 
   HelpCircle, Eye, Trash2, Edit3, X, Paperclip, CheckCircle2, AlertOctagon, Bell,
-  Download, Cloud, CloudOff, RefreshCw
+  Download, PieChart
 } from 'lucide-react';
+import { uploadAttachment } from '../lib/api';
+import { getUserDisplayName } from '../utils/displayName';
+import { formatValidationErrors, validateTrainingRecordForm } from '../services/formValidationService';
 
 interface StaffDashboardProps {
   currentLang: Language;
   currentUser: User;
   records: TrainingRecord[];
   pointRule: PointRule;
-  onSubmitRecord: (record: Omit<TrainingRecord, 'id' | 'staffName' | 'staffEmail' | 'department' | 'submissionDate'> & { id?: string; driveFileId?: string; driveFileUrl?: string }) => void;
+  onSubmitRecord: (record: Omit<TrainingRecord, 'id' | 'staffName' | 'staffEmail' | 'department' | 'submissionDate'> & {
+    id?: string;
+    storageKey?: string;
+    storageUrl?: string;
+  }) => void;
   onDeleteRecord: (id: string) => void;
   notifications: AppNotification[];
   onMarkNotificationsRead: (email: string) => void;
   onClearNotifications: (email: string) => void;
-  googleUser?: any;
-  googleToken?: string | null;
-  connectGoogleDrive?: () => Promise<any>;
-  disconnectGoogleDrive?: () => Promise<void>;
 }
 
 export const StaffDashboard: React.FC<StaffDashboardProps> = ({
@@ -33,11 +37,7 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
   onDeleteRecord,
   notifications,
   onMarkNotificationsRead,
-  onClearNotifications,
-  googleUser,
-  googleToken,
-  connectGoogleDrive,
-  disconnectGoogleDrive
+  onClearNotifications
 }) => {
   const t = TRANSLATIONS[currentLang];
   
@@ -55,6 +55,10 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
     const cats = getCategories();
     return cats.length > 0 ? cats[0].id : 'internal';
   });
+  const [formSkillArea, setFormSkillArea] = useState<string>(() => {
+    const areas = getSkillAreas();
+    return areas.length > 0 ? areas[0].id : 'communication';
+  });
   const [formDate, setFormDate] = useState('');
   const [formEndDate, setFormEndDate] = useState('');
   const [formDuration, setFormDuration] = useState<number>(2);
@@ -62,8 +66,8 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
   const [formDesc, setFormDesc] = useState('');
   const [formLecturer, setFormLecturer] = useState('');
   const [formTrainingTime, setFormTrainingTime] = useState('');
-  const [formDriveFileId, setFormDriveFileId] = useState<string>('');
-  const [formDriveFileUrl, setFormDriveFileUrl] = useState<string>('');
+  const [formStorageKey, setFormStorageKey] = useState<string>('');
+  const [formStorageUrl, setFormStorageUrl] = useState<string>('');
   
   // File upload simulation
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -73,47 +77,9 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
   const [dragActive, setDragActive] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
 
-  // Real Google Drive states
   const [uploadedFileObject, setUploadedFileObject] = useState<File | null>(null);
-  const [isSyncingToDrive, setIsSyncingToDrive] = useState(false);
-  const [googleUploadError, setGoogleUploadError] = useState<string | null>(null);
   const [selectedRecord, setSelectedRecord] = useState<TrainingRecord | null>(null);
-  const [drivePreviewUrl, setDrivePreviewUrl] = useState<string | null>(null);
-  const [isLoadingDriveFile, setIsLoadingDriveFile] = useState(false);
-
-  // Load Drive files privately via OAuth token for secure client viewing
-  useEffect(() => {
-    let active = true;
-    if (selectedRecord && selectedRecord.driveFileId && googleToken) {
-      setIsLoadingDriveFile(true);
-      setDrivePreviewUrl(null);
-      import('../lib/googleDrive')
-        .then((m) => m.downloadFileFromGoogleDrive(selectedRecord.driveFileId!))
-        .then((blob) => {
-          if (active) {
-            const url = URL.createObjectURL(blob);
-            setDrivePreviewUrl(url);
-            setIsLoadingDriveFile(false);
-          }
-        })
-        .catch((err) => {
-          console.error("Error loaded Drive file", err);
-          if (active) {
-            setIsLoadingDriveFile(false);
-          }
-        });
-    } else {
-      setDrivePreviewUrl(null);
-      setIsLoadingDriveFile(false);
-    }
-
-    return () => {
-      active = false;
-      if (drivePreviewUrl) {
-        URL.revokeObjectURL(drivePreviewUrl);
-      }
-    };
-  }, [selectedRecord, googleToken]);
+  const [showReportCard, setShowReportCard] = useState(false);
 
   // Helper function to extract year from YYYY-MM-DD
   const getYearFromDate = (dateStr: string) => dateStr ? dateStr.split('-')[0] : '2026';
@@ -126,6 +92,9 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
 
   // Helper calculations (only verified records are counted for official points)
   const myRecords = records.filter(r => r.staffEmail === currentUser.email);
+  const editingRecord = editingId
+    ? myRecords.find((record) => record.id === editingId)
+    : undefined;
   
   // Dynamic list of active years based on real staff history
   const availableYears = Array.from(new Set([
@@ -147,6 +116,46 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
   const totalVerifiedPoints = Math.min(calculatedPointsRaw, pointRule.maxPointsPerYear);
   const remainingPoints = Math.max(0, pointRule.maxPointsPerYear - totalVerifiedPoints);
   const totalPendingHours = pendingRecords.reduce((sum, r) => sum + r.duration, 0);
+  const reportYearLabel = selectedYear === 'all' ? (currentLang === 'zh' ? '全部年度' : 'All Years') : selectedYear;
+  const reportCompletionPercent = pointRule.maxPointsPerYear
+    ? Math.min(100, Math.round((totalVerifiedPoints / pointRule.maxPointsPerYear) * 100))
+    : 0;
+  const courseListingForReport = myRecordsForSelectedYear
+    .slice()
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const skillAreaReportData = getSkillAreas()
+    .map((area) => {
+      const areaRecords = verifiedRecords.filter(record => record.skillArea === area.id);
+      const hours = areaRecords.reduce((sum, record) => sum + record.duration, 0);
+      return {
+        id: area.id,
+        label: currentLang === 'zh' ? area.nameZh : area.nameEn,
+        hours,
+        count: areaRecords.length
+      };
+    })
+    .filter(item => item.hours > 0 || item.count > 0);
+  const unspecifiedSkillRecords = verifiedRecords.filter(record => !record.skillArea);
+  if (unspecifiedSkillRecords.length > 0) {
+    skillAreaReportData.push({
+      id: 'unspecified',
+      label: getSkillAreaLabel(undefined, currentLang),
+      hours: unspecifiedSkillRecords.reduce((sum, record) => sum + record.duration, 0),
+      count: unspecifiedSkillRecords.length
+    });
+  }
+  const categoryReportData = getCategories()
+    .map((category) => {
+      const categoryRecords = verifiedRecords.filter(record => record.type === category.id);
+      const hours = categoryRecords.reduce((sum, record) => sum + record.duration, 0);
+      return {
+        id: category.id,
+        label: currentLang === 'zh' ? category.nameZh : category.nameEn,
+        hours,
+        count: categoryRecords.length
+      };
+    })
+    .filter(item => item.hours > 0 || item.count > 0);
 
   // File Upload Handlers
   const handleDrag = (e: React.DragEvent) => {
@@ -205,46 +214,54 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
   // Submit Handler
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const validationErrors = validateTrainingRecordForm({
+      title: formTitle,
+      organiser: formOrganiser,
+      date: formDate,
+      endDate: formEndDate,
+      duration: Number(formDuration),
+      description: formDesc,
+    }, currentLang);
+    if (validationErrors.length > 0) {
+      alert(formatValidationErrors(validationErrors));
+      return;
+    }
     if (!formTitle || !formOrganiser || !formDate || formDuration <= 0) {
       alert(currentLang === 'zh' ? '请完整填写表单关键信息！' : 'Please fill in all critical fields!');
       return;
     }
 
-    if (formDesc.trim().length < 100) {
+    if (formDesc.trim().length < 50) {
       alert(
         currentLang === 'zh'
-          ? `培训详细内容概要需要至少100字，当前仅有 ${formDesc.trim().length} 字，还差 ${100 - formDesc.trim().length} 字才能提交。`
-          : `Training detailed content summary must be at least 100 characters. Current length: ${formDesc.trim().length} characters, need ${100 - formDesc.trim().length} more to submit.`
+          ? `培训详细内容概要需要至少50字，当前仅有 ${formDesc.trim().length} 字，还差 ${50 - formDesc.trim().length} 字才能提交。`
+          : `Training detailed content summary must be at least 50 characters. Current length: ${formDesc.trim().length} characters, need ${50 - formDesc.trim().length} more to submit.`
       );
       return;
     }
 
-    let finalDriveId = formDriveFileId || undefined;
-    let finalDriveUrl = formDriveFileUrl || undefined;
+    let finalStorageKey = formStorageKey || undefined;
+    let finalStorageUrl = formStorageUrl || undefined;
 
-    if (uploadedFileObject && googleToken) {
-      setIsSyncingToDrive(true);
-      setGoogleUploadError(null);
+    if (uploadedFileObject) {
+      setIsUploading(true);
       try {
-        const { uploadFileToGoogleDrive } = await import('../lib/googleDrive');
-        const res = await uploadFileToGoogleDrive(uploadedFileObject, uploadedFileObject.name, {
-          applicant: currentUser.chineseName || currentUser.name,
-          title: formTitle,
-        });
-        finalDriveId = res.fileId;
-        finalDriveUrl = res.webViewLink;
+        const uploaded = await uploadAttachment(uploadedFileObject);
+        finalStorageKey = uploaded.key;
+        finalStorageUrl = uploaded.url;
       } catch (uploadErr: any) {
-        console.error("Failed to upload to Google Drive", uploadErr);
-        setGoogleUploadError(uploadErr.message || 'Drive Upload Failed');
-        setIsSyncingToDrive(false);
+        console.error('Failed to upload attachment to cloud storage', uploadErr);
         const proceed = confirm(
-          currentLang === 'zh' 
-            ? 'Google Drive 上传失败：' + (uploadErr.message || '') + '\n是否仍以本地备份方式提交申请？' 
-            : 'Google Drive upload failed: ' + (uploadErr.message || '') + '\nDo you still want to submit using local backup storage?'
+          currentLang === 'zh'
+            ? `云端文件存储失败：${uploadErr.message || ''}\n是否暂时使用浏览器本地备份继续提交？`
+            : `Cloud file storage failed: ${uploadErr.message || ''}\nContinue with a browser-local backup?`,
         );
         if (!proceed) {
+          setIsUploading(false);
           return;
         }
+      } finally {
+        setIsUploading(false);
       }
     }
 
@@ -259,19 +276,19 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
         duration: Number(formDuration),
         venue: formVenue || 'N/A',
         description: formDesc,
+        skillArea: formSkillArea,
         lecturer: formLecturer ? formLecturer : undefined,
         trainingTime: formTrainingTime ? formTrainingTime : undefined,
         fileName: uploadedFileName || 'unspecified_document.pdf',
         fileSize: uploadedFileSize || '250 KB',
-        fileData: uploadedFileData || undefined,
-        status: 'Pending Verification',
-        driveFileId: finalDriveId,
-        driveFileUrl: finalDriveUrl
+        fileData: finalStorageUrl || uploadedFileData || undefined,
+        storageKey: finalStorageKey,
+        storageUrl: finalStorageUrl,
+        status: 'Pending Verification'
       });
     } catch (err) {
       console.error(err);
     } finally {
-      setIsSyncingToDrive(false);
       resetForm();
       setActiveTab('records');
     }
@@ -282,6 +299,7 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
     setFormTitle('');
     setFormOrganiser('');
     setFormType('internal');
+    setFormSkillArea(getSkillAreas()[0]?.id || 'communication');
     setFormDate('');
     setFormEndDate('');
     setFormDuration(2);
@@ -293,9 +311,8 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
     setUploadedFileSize('');
     setUploadedFileData('');
     setUploadedFileObject(null);
-    setGoogleUploadError(null);
-    setFormDriveFileId('');
-    setFormDriveFileUrl('');
+    setFormStorageKey('');
+    setFormStorageUrl('');
   };
 
   const startEdit = (rec: TrainingRecord) => {
@@ -303,6 +320,7 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
     setFormTitle(rec.title);
     setFormOrganiser(rec.organiser);
     setFormType(rec.type);
+    setFormSkillArea(rec.skillArea || getSkillAreas()[0]?.id || 'communication');
     setFormDate(rec.date);
     setFormEndDate(rec.endDate || '');
     setFormDuration(rec.duration);
@@ -313,8 +331,8 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
     setUploadedFileName(rec.fileName || '');
     setUploadedFileSize(rec.fileSize || '');
     setUploadedFileData(rec.fileData || '');
-    setFormDriveFileId(rec.driveFileId || '');
-    setFormDriveFileUrl(rec.driveFileUrl || '');
+    setFormStorageKey(rec.storageKey || '');
+    setFormStorageUrl(rec.storageUrl || '');
     setActiveTab('submit');
   };
 
@@ -358,6 +376,17 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+  };
+
+  const handlePrintReportCard = () => {
+    document.body.classList.add('printing-report-card');
+    window.addEventListener('afterprint', () => {
+      document.body.classList.remove('printing-report-card');
+    }, { once: true });
+    window.print();
+    window.setTimeout(() => {
+      document.body.classList.remove('printing-report-card');
+    }, 1000);
   };
 
   // Filters, Searching, and Sorting
@@ -437,7 +466,7 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                 Staff Account {currentUser.staffNo ? `• ${currentUser.staffNo}` : ''} • {currentUser.department.split(' ')[0]}
               </span>
               <h2 className="text-2xl md:text-3xl font-bold font-display tracking-tight pt-1">
-                {t.welcomeBack}, {currentUser.chineseName} {currentUser.name}!
+                {t.welcomeBack}, {getUserDisplayName(currentUser, currentLang)}!
               </h2>
               <p className="text-blue-105 font-medium text-sm max-w-xl">
                 {currentLang === 'zh' 
@@ -590,6 +619,15 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
               >
                 <Download className="w-4 h-4" />
                 <span>{currentLang === 'zh' ? '导出统计' : 'Export Stats'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowReportCard(true)}
+                className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-black px-4 py-2.5 rounded-xl transition flex items-center space-x-1.5 cursor-pointer shadow-xs"
+                title={currentLang === 'zh' ? '下载年度培训报告卡 PDF' : 'Download yearly training report card as PDF'}
+              >
+                <PieChart className="w-4 h-4" />
+                <span>{currentLang === 'zh' ? '下载年度报告卡' : 'Download Report Card'}</span>
               </button>
             </div>
           </div>
@@ -928,7 +966,7 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                             {rec.title}
                           </div>
                           <div className="text-xs text-slate-400 mt-0.5 font-mono">
-                            {getCategoryLabel(rec.type, currentLang)} • {rec.venue}
+                            {getCategoryLabel(rec.type, currentLang)} • {getSkillAreaLabel(rec.skillArea, currentLang)} • {rec.venue}
                           </div>
                         </td>
                         <td className="p-4 text-slate-600 font-mono text-xs whitespace-nowrap">
@@ -1021,6 +1059,9 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                       <div className="space-y-1">
                         <span className="inline-block font-sans font-extrabold text-[9px] bg-slate-100 rounded-md px-1.5 py-0.5 border text-slate-500 uppercase tracking-wide">
                           {getCategoryLabel(rec.type, currentLang)}
+                        </span>
+                        <span className="ml-1 inline-block font-sans font-extrabold text-[9px] bg-indigo-50 rounded-md px-1.5 py-0.5 border border-indigo-100 text-indigo-700 uppercase tracking-wide">
+                          {getSkillAreaLabel(rec.skillArea, currentLang)}
                         </span>
                         <h4 className="font-extrabold text-slate-800 text-sm leading-snug">
                           {rec.title}
@@ -1128,6 +1169,29 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
             </p>
           </div>
 
+          {editingRecord?.status === 'Rejected' && editingRecord.remarks?.trim() && (
+            <div className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-left">
+              <div className="flex items-start gap-3">
+                <AlertOctagon className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-rose-700">
+                    {currentLang === 'zh'
+                      ? '人事处退回更正意见'
+                      : 'HR Amendment Comments'}
+                  </p>
+                  <p className="mt-2 whitespace-pre-wrap text-sm font-medium leading-6 text-rose-900">
+                    {editingRecord.remarks}
+                  </p>
+                  <p className="mt-2 text-[11px] text-rose-600">
+                    {currentLang === 'zh'
+                      ? '请根据以上意见修改申报资料后重新提交审核。'
+                      : 'Please amend the submission according to the comments above and resubmit it for review.'}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
           <form onSubmit={handleFormSubmit} className="space-y-5">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Title */}
@@ -1173,6 +1237,23 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                   {getCategories().map(cat => (
                     <option key={cat.id} value={cat.id}>
                       {currentLang === 'zh' ? cat.nameZh : cat.nameEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-600 tracking-wider mb-1.5">
+                  {currentLang === 'zh' ? 'Area / Skill 技能领域' : 'Area / Skill'} <span className="text-rose-500">*</span>
+                </label>
+                <select
+                  value={formSkillArea}
+                  onChange={(e) => setFormSkillArea(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-xl px-4 py-3 text-sm focus:bg-white focus:ring-2 focus:ring-blue-600 focus:outline-hidden transition font-medium"
+                >
+                  {getSkillAreas().map(area => (
+                    <option key={area.id} value={area.id}>
+                      {currentLang === 'zh' ? `${area.nameZh} (${area.nameEn})` : area.nameEn}
                     </option>
                   ))}
                 </select>
@@ -1284,126 +1365,41 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                   <span className="text-rose-500 font-bold text-sm">*</span>
                 </label>
                 <textarea
-                  placeholder={currentLang === 'zh' ? '请叙述培训的主要提纲及核心内容要领（最少需要100字以确保申报审核真实合规）...' : 'Summarise key learning objectives and outcomes of the professional syllabus (minimum 100 characters required).'}
+                  placeholder={currentLang === 'zh' ? '请叙述培训的主要提纲及核心内容要领（最少需要50字以确保申报审核真实合规）...' : 'Summarise key learning objectives and outcomes of the professional syllabus (minimum 50 characters required).'}
                   value={formDesc}
                   onChange={(e) => setFormDesc(e.target.value)}
                   rows={4}
                   required
                   className={`w-full bg-slate-50 border text-slate-800 rounded-xl px-4 py-3 text-sm focus:bg-white focus:ring-2 transition ${
-                    formDesc.trim().length > 0 && formDesc.trim().length < 100
+                    formDesc.trim().length > 0 && formDesc.trim().length < 50
                       ? 'border-rose-300 focus:ring-rose-500'
-                      : formDesc.trim().length >= 100
+                      : formDesc.trim().length >= 50
                       ? 'border-emerald-300 focus:ring-emerald-500'
                       : 'border-slate-200 focus:ring-blue-600'
                   }`}
                 />
                 <div className="mt-1.5 flex flex-wrap justify-between items-center gap-2 text-[11px]">
-                  {formDesc.trim().length < 100 ? (
+                  {formDesc.trim().length < 50 ? (
                     <span className="text-rose-600 font-medium animate-fade-in">
                       {currentLang === 'zh'
-                        ? `* 必须填写最少100字（当前已输入 ${formDesc.trim().length} 字，还差 ${100 - formDesc.trim().length} 字）`
-                        : `* Must be at least 100 characters (Current: ${formDesc.trim().length}, progress remaining: ${100 - formDesc.trim().length})`}
+                        ? `* 必须填写最少50字（当前已输入 ${formDesc.trim().length} 字，还差 ${50 - formDesc.trim().length} 字）`
+                        : `* Must be at least 50 characters (Current: ${formDesc.trim().length}, progress remaining: ${50 - formDesc.trim().length})`}
                     </span>
                   ) : (
                     <span className="text-emerald-600 font-bold flex items-center gap-1 animate-fade-in">
                       <span>✓</span>
                       <span>
                         {currentLang === 'zh'
-                          ? `字数已达标（已填写 ${formDesc.trim().length} 字，满足不少于100字规范）`
-                          : `Sufficient length met (${formDesc.trim().length} characters, >= 100 requirement satisfied)`}
+                          ? `字数已达标（已填写 ${formDesc.trim().length} 字，满足不少于50字规范）`
+                          : `Sufficient length met (${formDesc.trim().length} characters, >= 50 requirement satisfied)`}
                       </span>
                     </span>
                   )}
                   <span className={`font-mono font-bold px-2 py-0.5 rounded-md ${
-                    formDesc.trim().length < 100 ? 'bg-rose-50 text-rose-600' : 'bg-emerald-50 text-emerald-700'
+                    formDesc.trim().length < 50 ? 'bg-rose-50 text-rose-600' : 'bg-emerald-50 text-emerald-700'
                   }`}>
-                    {formDesc.trim().length} / 100
+                    {formDesc.trim().length} / 50
                   </span>
-                </div>
-              </div>
-
-              {/* Google Drive Connection & Sync Status Bar */}
-              <div className="md:col-span-2 p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-                <div className="flex-1 space-y-1">
-                  <div className="flex items-center gap-2">
-                    {googleToken ? (
-                      <>
-                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse inline-block" />
-                        <h4 className="text-sm font-bold text-slate-800">
-                          {currentLang === 'zh' ? '已成功关联 Google 云端硬盘' : 'Google Drive Connected Successfully'}
-                        </h4>
-                      </>
-                    ) : (
-                      <>
-                        <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" />
-                        <h4 className="text-sm font-bold text-slate-800">
-                          {currentLang === 'zh' ? '使用本地模拟存储 (未关联云端硬盘)' : 'Google Drive Disconnected (Local Backup Active)'}
-                        </h4>
-                      </>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-500 leading-relaxed max-w-xl">
-                    {googleToken ? (
-                      currentLang === 'zh' 
-                        ? `证明附件提报后将直接自动归档同步至指定的董总云盘归档文件夹（1yKGSDjtsj3ldvxFxMCxNoOPjFo-Vm9JS）。账号：${googleUser?.email || ''}`
-                        : `Attachment documents will automatically upload to Google Drive folder 1yKGSDjtsj3ldvxFxMCxNoOPjFo-Vm9JS under linked account: ${googleUser?.email || ''}`
-                    ) : (
-                      currentLang === 'zh'
-                        ? `当前正使用本地缓存机制。若需将证明高可靠归档至正式的董总 Google Drive 云盘，请授权您的谷歌工作账号进行一键存储与检索。`
-                        : `Attachments will be simulated on browser disk. Connect your Google account to automatically preserve and retrieve certificates in Google Drive folder: 1yKGSDjtsj3ldvxFxMCxNoOPjFo-Vm9JS.`
-                    )}
-                  </p>
-                  {isSyncingToDrive && (
-                    <div className="flex items-center gap-1.5 text-xs text-blue-700 font-semibold animate-pulse pt-2">
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600" />
-                      <span>{currentLang === 'zh' ? '※ 智能云同步引擎正在将文件安全同步到 Google Drive...' : 'Sync engine uploading file securely to Google Drive...'}</span>
-                    </div>
-                  )}
-                  {googleUploadError && (
-                    <p className="text-xs text-rose-600 font-semibold pt-1">
-                      ⚠️ {currentLang === 'zh' ? `云端硬盘上传失败: ${googleUploadError}` : `Drive sync failure: ${googleUploadError}`}
-                    </p>
-                  )}
-                </div>
-
-                <div className="shrink-0">
-                  {googleToken ? (
-                    <button
-                      type="button"
-                      onClick={async (e) => {
-                        e.stopPropagation();
-                        if (disconnectGoogleDrive) {
-                          await disconnectGoogleDrive();
-                        }
-                      }}
-                      className="px-3.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
-                    >
-                      {currentLang === 'zh' ? '解除关联' : 'Disconnect'}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={async (e) => {
-                        e.stopPropagation();
-                        if (connectGoogleDrive) {
-                          try {
-                            await connectGoogleDrive();
-                          } catch (err: any) {
-                            alert(err.message || 'Failed to authenticate');
-                          }
-                        }
-                      }}
-                      className="flex items-center justify-center gap-2 px-4 py-2 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 active:bg-slate-100 shadow-xs transition-all cursor-pointer hover:border-slate-300"
-                    >
-                      <svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" className="w-4 h-4">
-                        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
-                        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"></path>
-                        <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"></path>
-                        <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"></path>
-                      </svg>
-                      <span>{currentLang === 'zh' ? '关联谷歌云盘' : 'Link Google Drive'}</span>
-                    </button>
-                  )}
                 </div>
               </div>
 
@@ -1471,6 +1467,45 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                     </>
                   )}
                 </div>
+
+                {uploadedFileData && uploadedFileName && (
+                  <div className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                    <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-4 py-3">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                          {currentLang === 'zh' ? '附件预览' : 'Attachment Preview'}
+                        </p>
+                        <p className="truncate text-sm font-semibold text-slate-800">
+                          {uploadedFileName}
+                        </p>
+                      </div>
+                      <a
+                        href={uploadedFileData}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(event) => event.stopPropagation()}
+                        className="shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-50"
+                      >
+                        {currentLang === 'zh' ? '打开文件' : 'Open File'}
+                      </a>
+                    </div>
+                    <div className="h-[360px] bg-slate-100">
+                      {uploadedFileName.toLowerCase().endsWith('.pdf') ? (
+                        <iframe
+                          src={uploadedFileData}
+                          title={currentLang === 'zh' ? '附件预览' : 'Attachment preview'}
+                          className="h-full w-full border-0"
+                        />
+                      ) : (
+                        <img
+                          src={uploadedFileData}
+                          alt={currentLang === 'zh' ? '附件预览' : 'Attachment preview'}
+                          className="h-full w-full object-contain"
+                        />
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1495,6 +1530,191 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
       )}
 
       {/* MODAL: PREVIEW COMPONENT DATA */}
+      {showReportCard && (
+        <div className="report-card-print-root fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fade-in">
+          <div className="report-card-modal-shell bg-white w-full max-w-6xl max-h-[92vh] overflow-y-auto rounded-3xl shadow-2xl border border-slate-200">
+            <div className="bg-slate-950 text-white p-5 flex flex-col md:flex-row md:items-center justify-between gap-3 print:hidden">
+              <div>
+                <h3 className="text-lg font-black">
+                  {currentLang === 'zh' ? '年度培训报告卡 PDF' : 'Yearly Training Report Card PDF'}
+                </h3>
+                <p className="text-xs text-slate-300">
+                  {currentLang === 'zh' ? '已优化为 PDF 版式；已核实记录用于计算学时与积分，待核实记录会保留在课程列表中。' : 'Optimized for PDF. Verified records calculate hours and points; pending records remain visible in the course list.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handlePrintReportCard}
+                  className="bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black px-4 py-2.5 rounded-xl transition flex items-center gap-1.5"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>{currentLang === 'zh' ? '下载 PDF' : 'Download PDF'}</span>
+                </button>
+                <button
+                  onClick={() => setShowReportCard(false)}
+                  className="bg-white/10 hover:bg-white/20 text-white p-2.5 rounded-xl transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="report-card-print-page p-6 md:p-8 bg-slate-50">
+              <div className="report-card-document bg-white rounded-[2rem] overflow-hidden border border-slate-200 shadow-sm">
+                <div className="report-card-hero relative bg-gradient-to-br from-blue-700 via-indigo-700 to-slate-950 text-white p-8 md:p-10 overflow-hidden">
+                  <div className="absolute -right-16 -top-16 w-64 h-64 bg-white/10 rounded-full blur-2xl"></div>
+                  <div className="absolute right-16 bottom-0 w-32 h-32 bg-amber-400/20 rounded-full blur-xl"></div>
+                  <div className="relative z-10 flex flex-col md:flex-row md:items-end justify-between gap-6">
+                    <div>
+                      <div className="text-[10px] font-black tracking-[0.25em] uppercase text-amber-300">
+                        Dong Zong HR Unit 2026
+                      </div>
+                      <h2 className="text-3xl md:text-4xl font-black mt-2">
+                        {currentLang === 'zh' ? '年度培训报告卡' : 'Annual Training Report Card'}
+                      </h2>
+                      <div className="mt-4 space-y-2">
+                        <div className="text-3xl md:text-5xl font-black leading-tight tracking-tight">
+                          {getUserDisplayName(currentUser, currentLang)}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="bg-white/15 border border-white/25 text-white rounded-full px-3 py-1 text-xs md:text-sm font-black font-mono">
+                            {currentLang === 'zh' ? '职员编号' : 'Staff No.'}: {currentUser.staffNo || 'N/A'}
+                          </span>
+                          <span className="text-blue-100 text-sm font-bold">
+                            {reportYearLabel} · {currentUser.department}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="bg-white/10 border border-white/20 rounded-2xl p-4 min-w-[220px]">
+                      <div className="text-[10px] uppercase tracking-wider text-blue-100 font-bold">
+                        {currentLang === 'zh' ? '年度达成率' : 'Annual Completion'}
+                      </div>
+                      <div className="text-5xl font-black mt-1">{reportCompletionPercent}%</div>
+                      <div className="w-full bg-white/20 rounded-full h-2 mt-3 overflow-hidden">
+                        <div className="bg-amber-400 h-full rounded-full" style={{ width: `${reportCompletionPercent}%` }}></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="report-card-body p-6 md:p-8 space-y-6">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {[
+                      { label: currentLang === 'zh' ? '已核实学时' : 'Verified Hours', value: totalVerifiedHours, suffix: currentLang === 'zh' ? '小时' : 'hrs', tone: 'blue' },
+                      { label: currentLang === 'zh' ? '年度积分' : 'Annual Points', value: totalVerifiedPoints, suffix: `/ ${pointRule.maxPointsPerYear}`, tone: 'indigo' },
+                      { label: currentLang === 'zh' ? '已核实课程' : 'Verified Courses', value: verifiedRecords.length, suffix: currentLang === 'zh' ? '项' : 'courses', tone: 'emerald' },
+                      { label: currentLang === 'zh' ? '待核实学时' : 'Pending Hours', value: totalPendingHours, suffix: currentLang === 'zh' ? '小时' : 'hrs', tone: 'amber' }
+                    ].map((item) => (
+                      <div key={item.label} className="bg-slate-50 border border-slate-200 rounded-2xl p-4">
+                        <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">{item.label}</div>
+                        <div className="text-2xl font-black text-slate-900 mt-1">
+                          {item.value} <span className="text-xs text-slate-400">{item.suffix}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div className="report-card-section bg-white border border-slate-200 rounded-3xl p-5">
+                      <div className="flex items-center justify-between mb-4">
+                        <h3 className="font-black text-slate-800">{currentLang === 'zh' ? 'Area / Skill 分析' : 'Area / Skill Analysis'}</h3>
+                        <PieChart className="w-4 h-4 text-blue-600" />
+                      </div>
+                      <div className="space-y-3">
+                        {(skillAreaReportData.length ? skillAreaReportData : [{ id: 'none', label: currentLang === 'zh' ? '暂无已核实技能领域' : 'No verified skill areas yet', hours: 0, count: 0 }]).map((area) => {
+                          const percent = totalVerifiedHours ? Math.round((area.hours / totalVerifiedHours) * 100) : 0;
+                          return (
+                            <div key={area.id}>
+                              <div className="flex justify-between text-xs font-bold text-slate-600 mb-1">
+                                <span>{area.label}</span>
+                                <span>{area.hours}h · {percent}%</span>
+                              </div>
+                              <div className="h-3 bg-slate-100 rounded-full overflow-hidden">
+                                <div className="h-full bg-gradient-to-r from-blue-600 to-indigo-600 rounded-full" style={{ width: `${percent}%` }}></div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="report-card-section bg-white border border-slate-200 rounded-3xl p-5">
+                      <div className="flex items-center justify-between mb-4">
+                        <h3 className="font-black text-slate-800">{currentLang === 'zh' ? '培训类别结构' : 'Training Category Mix'}</h3>
+                        <FileCheck className="w-4 h-4 text-indigo-600" />
+                      </div>
+                      <div className="space-y-3">
+                        {(categoryReportData.length ? categoryReportData : [{ id: 'none', label: currentLang === 'zh' ? '暂无已核实类别' : 'No verified categories yet', hours: 0, count: 0 }]).map((category) => {
+                          const percent = totalVerifiedHours ? Math.round((category.hours / totalVerifiedHours) * 100) : 0;
+                          return (
+                            <div key={category.id} className="flex items-center gap-3">
+                              <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center font-black text-xs">{percent}%</div>
+                              <div className="flex-1">
+                                <div className="text-xs font-bold text-slate-800">{category.label}</div>
+                                <div className="text-[10px] text-slate-400">{category.count} {currentLang === 'zh' ? '项课程' : 'courses'} · {category.hours} {currentLang === 'zh' ? '小时' : 'hours'}</div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="report-card-section report-card-course-list bg-white border border-slate-200 rounded-3xl p-5">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-4">
+                      <h3 className="font-black text-slate-800">{currentLang === 'zh' ? '年度课程列表' : 'Yearly Course Listing'}</h3>
+                      <span className="text-[10px] font-bold text-slate-400">{courseListingForReport.length} {currentLang === 'zh' ? '项记录' : 'records'}</span>
+                    </div>
+                    <div className="overflow-x-auto rounded-2xl border border-slate-100">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50 text-slate-500 uppercase">
+                          <tr>
+                            <th className="p-3">{currentLang === 'zh' ? '日期' : 'Date'}</th>
+                            <th className="p-3">{currentLang === 'zh' ? '课程' : 'Course'}</th>
+                            <th className="p-3">{currentLang === 'zh' ? '类别' : 'Category'}</th>
+                            <th className="p-3">{currentLang === 'zh' ? '技能领域' : 'Area / Skill'}</th>
+                            <th className="p-3">{currentLang === 'zh' ? '学时' : 'Hours'}</th>
+                            <th className="p-3">{currentLang === 'zh' ? '状态' : 'Status'}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {courseListingForReport.length === 0 ? (
+                            <tr>
+                              <td colSpan={6} className="p-8 text-center text-slate-400">
+                                {currentLang === 'zh' ? '该年度暂无培训记录。' : 'No training records for this year.'}
+                              </td>
+                            </tr>
+                          ) : courseListingForReport.map((record) => (
+                            <tr key={record.id}>
+                              <td className="p-3 font-mono text-slate-500">{record.date}</td>
+                              <td className="p-3">
+                                <div className="font-bold text-slate-800">{record.title}</div>
+                                <div className="text-[10px] text-slate-400">{record.organiser}</div>
+                              </td>
+                              <td className="p-3">{getCategoryLabel(record.type, currentLang)}</td>
+                              <td className="p-3">{getSkillAreaLabel(record.skillArea, currentLang)}</td>
+                              <td className="p-3 font-black text-slate-800">{record.duration}</td>
+                              <td className="p-3">
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                  record.status === 'Verified' ? 'bg-emerald-100 text-emerald-800' : record.status === 'Rejected' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
+                                }`}>
+                                  {record.status}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {selectedRecord && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-3xl border border-slate-200 max-w-lg w-full overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
@@ -1535,6 +1755,10 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                 <div>
                   <span className="text-slate-400 font-semibold block uppercase tracking-wider">{t.durationHours}</span>
                   <span className="text-emerald-700 font-extrabold font-mono text-sm">{selectedRecord.duration} hrs</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 font-semibold block uppercase tracking-wider">Area / Skill</span>
+                  <span className="text-indigo-700 font-extrabold">{getSkillAreaLabel(selectedRecord.skillArea, currentLang)}</span>
                 </div>
                 {selectedRecord.lecturer && (
                   <div>
@@ -1582,45 +1806,27 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                 ) : null}
               </div>
 
-              {/* Actual File Image Preview if exists */}
-              {selectedRecord.driveFileId ? (
+              {/* Attachment preview from application cloud storage */}
+              {(selectedRecord.storageUrl || selectedRecord.fileData || selectedRecord.driveFileUrl) ? (
                 <div className="border border-slate-200 rounded-xl p-3 bg-white flex flex-col items-center">
-                  <span className="text-[10px] text-emerald-600 font-bold mb-1.5 font-mono uppercase self-start flex items-center gap-1">
-                    💾 {currentLang === 'zh' ? 'Google 云端硬盘证明原件' : 'Google Drive Official Attachment'}
+                  <span className="text-[10px] text-blue-700 font-bold mb-1.5 font-mono uppercase self-start">
+                    📄 {currentLang === 'zh' ? '培训证明附件预览' : 'Training Attachment Preview'}
                   </span>
-                  <div className="w-full h-[180px] flex items-center justify-center overflow-hidden bg-slate-50 border border-slate-100 rounded-lg">
-                    {isLoadingDriveFile ? (
-                      <div className="flex flex-col items-center gap-2 p-4 text-center animate-pulse">
-                        <RefreshCw className="w-5 h-5 animate-spin text-emerald-600" />
-                        <span className="text-xs text-slate-500 font-semibold">{currentLang === 'zh' ? '※ 正在自董总归档云盘安全解译凭证...' : 'Decrypting secure proof document from Google Drive...'}</span>
-                      </div>
-                    ) : drivePreviewUrl ? (
-                      <img 
-                        src={drivePreviewUrl} 
-                        alt="Google Drive original proof" 
+                  <div className="w-full h-[320px] flex items-center justify-center overflow-hidden bg-slate-50 border border-slate-100 rounded-lg">
+                    {(selectedRecord.fileName || '').toLowerCase().endsWith('.pdf') ? (
+                      <iframe
+                        src={selectedRecord.storageUrl || selectedRecord.fileData || selectedRecord.driveFileUrl}
+                        title={selectedRecord.fileName || 'Attachment preview'}
+                        className="w-full h-full border-0"
+                      />
+                    ) : (
+                      <img
+                        src={selectedRecord.storageUrl || selectedRecord.fileData || selectedRecord.driveFileUrl}
+                        alt="Uploaded training proof"
                         className="max-h-full max-w-full object-contain"
                         referrerPolicy="no-referrer"
                       />
-                    ) : (
-                      <div className="flex flex-col items-center gap-1.5 p-4 text-center">
-                        <CloudOff className="w-5 h-5 text-slate-450" />
-                        <span className="text-[11px] text-slate-500 font-medium">
-                          {currentLang === 'zh' ? '证明已安全归档。请关联 Google 账户以直接浏览预览。' : 'Document is safely archived. Associate your Google account to preview.'}
-                        </span>
-                      </div>
                     )}
-                  </div>
-                </div>
-              ) : selectedRecord.fileData ? (
-                <div className="border border-slate-200 rounded-xl p-3 bg-white flex flex-col items-center">
-                  <span className="text-[10px] text-slate-400 font-bold mb-1.5 font-mono uppercase self-start">📄 {currentLang === 'zh' ? '本地存储证明备份' : 'Local copy proof backup'}</span>
-                  <div className="w-full h-[180px] flex items-center justify-center overflow-hidden bg-slate-50 border border-slate-100 rounded-lg">
-                    <img 
-                      src={selectedRecord.fileData} 
-                      alt="Uploaded proof" 
-                      className="max-h-full max-w-full object-contain"
-                      referrerPolicy="no-referrer"
-                    />
                   </div>
                 </div>
               ) : null}
@@ -1633,24 +1839,20 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                   <span className="text-slate-400">({selectedRecord.fileSize || '250 KB'})</span>
                 </div>
                 
-                {selectedRecord.driveFileUrl ? (
+                {(selectedRecord.storageUrl || selectedRecord.fileData || selectedRecord.driveFileUrl) ? (
                   <a
-                    href={selectedRecord.driveFileUrl}
+                    href={selectedRecord.storageUrl || selectedRecord.fileData || selectedRecord.driveFileUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-xs font-bold text-emerald-700 hover:underline flex items-center gap-1"
+                    className="text-xs font-bold text-blue-700 hover:underline flex items-center gap-1"
                   >
-                    <span>{currentLang === 'zh' ? '直接打开云盘' : 'View in Google Drive'}</span>
+                    <span>{currentLang === 'zh' ? '打开 / 下载附件' : 'Open / Download'}</span>
                     <span className="text-[9px]">↗</span>
                   </a>
                 ) : (
-                  <a
-                    href="#download"
-                    onClick={(e) => { e.preventDefault(); alert(currentLang === 'zh' ? '※ 正在准备材料，证明文件预览完成。' : 'Simulation: Downloading certificate attachment file.'); }}
-                    className="text-xs font-bold text-blue-700 hover:underline"
-                  >
-                    {currentLang === 'zh' ? '浏览下载' : 'View / Download'}
-                  </a>
+                  <span className="text-xs text-slate-400">
+                    {currentLang === 'zh' ? '没有附件' : 'No attachment'}
+                  </span>
                 )}
               </div>
             </div>

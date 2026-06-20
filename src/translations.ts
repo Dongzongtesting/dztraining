@@ -21,7 +21,7 @@ export const TRANSLATIONS = {
     trainingPolicy: 'Company Policy',
     allSubmissions: 'All Submissions',
     staffProfiles: 'Staff Profiles',
-    pointScheme: 'Point Calculation Rules',
+    pointScheme: 'Points & Standards',
     generateReports: 'Reports & Audits',
 
     // Statuses
@@ -135,7 +135,7 @@ export const TRANSLATIONS = {
     trainingPolicy: '培训制度与政策',
     allSubmissions: '审核申报管理',
     staffProfiles: '职员资料管理',
-    pointScheme: '积分换算标准',
+    pointScheme: '积分与标准制定',
     generateReports: '报表与审计日志',
 
     // Statuses

@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
+import { getUserDisplayName } from '../utils/displayName';
 import { TRANSLATIONS, Language } from '../translations';
 import { User } from '../types';
+import { authenticateUser } from '../lib/api';
 import { Shield, User as UserIcon, Lock, Mail, Eye, EyeOff, Sparkles, LogIn, Compass } from 'lucide-react';
 
 interface LoginProps {
   currentLang: Language;
-  onLogin: (user: User) => void;
+  onLogin: (user: User, token?: string) => void;
   usersList: User[];
   adminPassword?: string;
   onLangChange?: (lang: Language) => void;
@@ -24,7 +26,7 @@ export const Login: React.FC<LoginProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleFormSubmit = (e: React.FormEvent) => {
+  const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
@@ -51,7 +53,18 @@ export const Login: React.FC<LoginProps> = ({
     }
 
     if (isPasswordCorrect) {
-      onLogin(matchedUser);
+      try {
+        const session = await authenticateUser(matchedUser.email, password);
+        onLogin(session.user, session.token);
+      } catch (authError) {
+        setError(
+          authError instanceof Error
+            ? authError.message
+            : currentLang === 'zh'
+              ? '无法建立安全登入会话，请稍后再试。'
+              : 'Unable to create a secure login session. Please try again.'
+        );
+      }
     } else {
       setError(
         currentLang === 'zh'
@@ -206,7 +219,7 @@ export const Login: React.FC<LoginProps> = ({
                   </div>
                   <div className="flex-1 overflow-hidden">
                     <div className="font-bold text-slate-700 truncate leading-snug">
-                      {usr.chineseName} ({usr.name})
+                      {getUserDisplayName(usr, currentLang)}
                     </div>
                     <div className="text-[10px] text-slate-400 font-mono flex justify-between">
                       <span className={usr.role === 'hr_admin' ? 'text-amber-600 font-bold' : usr.role === 'hr_agent' ? 'text-indigo-600 font-bold' : ''}>
@@ -225,7 +238,7 @@ export const Login: React.FC<LoginProps> = ({
         <div className="text-center text-slate-400 text-xs flex justify-center items-center space-x-1.5 leading-none">
           <span>🔒 SHA-256 Synchronized Local Ledger</span>
           <span>•</span>
-          <span>Dong Zong IT Unit 2026</span>
+          <span>Dong Zong HR Unit 2026</span>
         </div>
 
       </div>

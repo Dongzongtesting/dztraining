@@ -1,11 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { TRANSLATIONS, Language } from '../translations';
-import { User, TrainingRecord, PointRule, TrainingType, AuditLog } from '../types';
+import { User, TrainingRecord, PointRule, TrainingType, AuditLog, EvaluationTemplate } from '../types';
 import { getCategories, saveCategories, DEFAULT_CATEGORIES, CourseCategory, getCategoryLabel } from '../utils/categories';
+import { getSkillAreas, saveSkillAreas, DEFAULT_SKILL_AREAS, SkillArea, getSkillAreaLabel } from '../utils/skillAreas';
+import { getStaffDisplayName, getUserDisplayName } from '../utils/displayName';
+import { canAccessAdminTab, getRoleLabel } from '../services/permissions';
+import { hasRecordConflict } from '../services/recordService';
+import { fetchBackup } from '../lib/api';
 import { 
   ShieldAlert, Clock, CheckCircle2, XCircle, Search, Layers,
   Check, X, FileEdit, Award, Settings, ListCollapse, Download, RefreshCw, BarChart4, Lock, UserPlus,
-  Building, Trash2, Paperclip, Cloud, CloudOff, ChevronDown, ChevronUp
+  Building, Trash2, Paperclip, ChevronDown, ChevronUp
 } from 'lucide-react';
 
 interface AdminDashboardProps {
@@ -15,10 +20,12 @@ interface AdminDashboardProps {
   users: User[];
   pointRule: PointRule;
   onUpdatePointRule: (rule: PointRule) => void;
-  onVerifyRecord: (id: string, status: 'Verified' | 'Rejected', remarks: string, adjustedHours?: number, driveFileId?: string, driveFileUrl?: string) => void;
+  onVerifyRecord: (id: string, status: 'Verified' | 'Rejected', remarks: string, adjustedHours?: number) => void;
   onEditRecordByAdmin: (id: string, updatedFields: Partial<TrainingRecord>) => void;
   onAddRecordsByAdmin: (newRecords: TrainingRecord[]) => void;
   auditLogs: AuditLog[];
+  evaluationTemplates: EvaluationTemplate[];
+  onSaveEvaluationTemplates: (templates: EvaluationTemplate[]) => void;
   adminPassword: string;
   onUpdateAdminPassword: (password: string) => void;
   onAddStaffAccount: (newUser: User) => void;
@@ -28,177 +35,7 @@ interface AdminDashboardProps {
   onAddDepartment: (name: string) => void;
   onUpdateDepartment: (oldName: string, newName: string) => void;
   onDeleteDepartment: (name: string) => void;
-  googleUser?: any;
-  googleToken?: string | null;
-  connectGoogleDrive?: () => Promise<any>;
-  disconnectGoogleDrive?: () => Promise<void>;
 }
-
-const getAttachmentType = (fileName: string = '', title: string = '') => {
-  const nameLower = (fileName || '').toLowerCase();
-  const titleLower = (title || '').toLowerCase();
-  
-  if (nameLower.includes('邀请') || nameLower.includes('rsvp') || nameLower.includes('invitation') || nameLower.includes('invit')) {
-    return {
-      type: 'invitation',
-      titleZh: '大 会 特 邀 请 函',
-      titleEn: 'LETTER OF INVITATION',
-      headerZh: '董总学术顾问特邀函授',
-      headerEn: 'DONG ZONG ACADEMIC INVOCATION',
-      descZh: '特邀您出席并作为主讲或指定参研修读以下专题：',
-      descEn: 'is cordially invited to participate as an esteemed member in:',
-      colorTheme: {
-        border: 'border-emerald-700',
-        dashed: 'border-dashed border-emerald-300',
-        inner: 'border-emerald-100',
-        text: 'text-[#1e4620]',
-        badge: 'text-emerald-700 border-emerald-500 bg-emerald-500/5',
-        stamp: 'border-emerald-600 text-emerald-600',
-        dot: 'bg-emerald-400',
-        ocr: 'bg-emerald-500/10'
-      },
-      sealText: 'CONVOCATION',
-      signByZh: '大会策划秘书处',
-      signByEn: 'Organising Chair',
-      authorizedStampZh: '特邀参会凭证',
-      authorizedStampEn: 'OFFICIAL INVITATION'
-    };
-  }
-  
-  if (nameLower.includes('公函') || nameLower.includes('公文') || nameLower.includes('letter') || nameLower.includes('memo') || nameLower.includes('document')) {
-    return {
-      type: 'official_letter',
-      titleZh: '董 总 教 职 员 公 函',
-      titleEn: 'OFFICIAL MEMORANDUM',
-      headerZh: '马来西亚董总华文独中师资培训处',
-      headerEn: 'BOARD OF INDEPENDENT CHINESE SCHOOLS',
-      descZh: '兹批复核定该员经所属行政处室主管推荐，特准报备参加：',
-      descEn: 'has been formally approved and recommended to attend the curriculum:',
-      colorTheme: {
-        border: 'border-blue-700',
-        dashed: 'border-dashed border-blue-300',
-        inner: 'border-blue-100',
-        text: 'text-[#1e3a8a]',
-        badge: 'text-blue-700 border-blue-500 bg-blue-500/5',
-        stamp: 'border-blue-600 text-blue-600',
-        dot: 'bg-blue-400',
-        ocr: 'bg-blue-500/10'
-      },
-      sealText: 'HR SANCTIONED',
-      signByZh: '教师教育局处长',
-      signByEn: 'Director of Education',
-      authorizedStampZh: '董总行政公章',
-      authorizedStampEn: 'BOARD DISPATCH'
-    };
-  }
-  
-  if (nameLower.includes('签到') || nameLower.includes('考勤') || nameLower.includes('attendance') || nameLower.includes('sign') || nameLower.includes('register')) {
-    return {
-      type: 'attendance',
-      titleZh: '常态研习课时活动签到表',
-      titleEn: 'ATTENDANCE & LOG ROSTER',
-      headerZh: '董总培训时数核验证明归档记录',
-      headerEn: 'DONG ZONG SECURITY INTEGRITY LOGS',
-      descZh: '登记该员在研习现场之电子核销系统刷卡与在场完整时数签到记录：',
-      descEn: 'has registered and checked-in via live token scan for:',
-      colorTheme: {
-        border: 'border-slate-700',
-        dashed: 'border-dashed border-slate-300',
-        inner: 'border-slate-100',
-        text: 'text-slate-800',
-        badge: 'text-slate-700 border-slate-500 bg-slate-550/5',
-        stamp: 'border-slate-600 text-slate-600',
-        dot: 'bg-slate-400',
-        ocr: 'bg-slate-500/10'
-      },
-      sealText: 'SWIPE RECORDED',
-      signByZh: '电子考勤系统归档',
-      signByEn: 'System Automated Log',
-      authorizedStampZh: '考勤验证章',
-      authorizedStampEn: 'ATTENDANCE LOG'
-    };
-  }
-  
-  if (nameLower.includes('大纲') || nameLower.includes('课纲') || nameLower.includes('syllabus') || nameLower.includes('agenda') || nameLower.includes('schedule') || nameLower.includes('brief') || nameLower.includes('outline')) {
-    return {
-      type: 'syllabus',
-      titleZh: '研 习 议 程 及 教 学 大 纲',
-      titleEn: 'AGENDA & SYLLABUS DISCLOSURE',
-      headerZh: '学术研修课程质量与课时审委会',
-      headerEn: 'COMMITTEE OF ACADEMIC QUALITY CODES',
-      descZh: '以下公开披露的主题大纲已列入本次专业成长培训计分指南：',
-      descEn: 'has submitted the following training outlines for credit matching:',
-      colorTheme: {
-        border: 'border-violet-700',
-        dashed: 'border-dashed border-violet-300',
-        inner: 'border-violet-100',
-        text: 'text-[#4c1d95]',
-        badge: 'text-violet-700 border-violet-500 bg-violet-500/5',
-        stamp: 'border-violet-600 text-violet-600',
-        dot: 'bg-violet-400',
-        ocr: 'bg-slate-500/10'
-      },
-      sealText: 'SYLLABUS APP',
-      signByZh: '审委会首席学长',
-      signByEn: 'Syllabus Auditor',
-      authorizedStampZh: '大纲经审通过',
-      authorizedStampEn: 'SYLLABUS VERIFIED'
-    };
-  }
-  
-  if (nameLower.includes('海报') || nameLower.includes('宣传') || nameLower.includes('poster') || nameLower.includes('flyer') || nameLower.includes('brochure')) {
-    return {
-      type: 'poster',
-      titleZh: '专业技能研讨沙龙活动海报',
-      titleEn: 'LIVE SEMINAR SESSION FLYER',
-      headerZh: '马来西亚华校董事联合会总会',
-      headerEn: 'LEADERS UPGRADE INITIATIVE',
-      descZh: '欢迎广大教职人员即刻报名参与以下盛大前沿讲座研学沙龙：',
-      descEn: 'is encouraged to enroll and attend this high-impact skill share on:',
-      colorTheme: {
-        border: 'border-[#b45309]',
-        dashed: 'border-dashed border-amber-300',
-        inner: 'border-amber-100',
-        text: 'text-[#78350f]',
-        badge: 'text-[#78350f] border-amber-500 bg-amber-500/5',
-        stamp: 'border-amber-600 text-[#b45309]',
-        dot: 'bg-amber-400',
-        ocr: 'bg-amber-500/10'
-      },
-      sealText: 'ADVERTISE PUB',
-      signByZh: '公关与活动发布处',
-      signByEn: 'Public Relations Co.',
-      authorizedStampZh: '大会授权发布',
-      authorizedStampEn: 'OFFICIAL FLYER'
-    };
-  }
-  
-  // Default 'certificate' (结业证书)
-  return {
-    type: 'certificate',
-    titleZh: '研 习 结 业 证 明 书',
-    titleEn: 'CERTIFICATE OF DEED',
-    headerZh: 'DONG ZONG EDUCATION FEDERATION',
-    headerEn: 'DONG ZONG EDUCATION FEDERATION',
-    descZh: '兹证明本机构教职员',
-    descEn: 'This hereby certifies that our academic member',
-    colorTheme: {
-      border: 'border-amber-800',
-      dashed: 'border-dashed border-amber-300',
-      inner: 'border-amber-100',
-      text: 'text-[#5c4033]',
-      badge: 'text-amber-800 border-amber-600 bg-amber-500/5',
-      stamp: 'border-rose-600 text-rose-600',
-      dot: 'bg-amber-500',
-      ocr: 'bg-emerald-500/10'
-    },
-    sealText: 'HR CERTIFIED',
-    signByZh: '董总人事处审查主管',
-    signByEn: 'Chief Admin Officer',
-    authorizedStampZh: '马来西亚董总',
-    authorizedStampEn: 'HR CERTIFIED'
-  };
-};
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   currentLang,
@@ -211,6 +48,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onEditRecordByAdmin,
   onAddRecordsByAdmin,
   auditLogs,
+  evaluationTemplates,
+  onSaveEvaluationTemplates,
   adminPassword,
   onUpdateAdminPassword,
   onAddStaffAccount,
@@ -219,13 +58,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   departments,
   onAddDepartment,
   onUpdateDepartment,
-  onDeleteDepartment,
-  googleUser,
-  googleToken,
-  connectGoogleDrive,
-  disconnectGoogleDrive
+  onDeleteDepartment
 }) => {
   const t = TRANSLATIONS[currentLang];
+  const getRecordStaff = (record: Pick<TrainingRecord, 'staffEmail'>) =>
+    users.find(
+      (user) => user.email.trim().toLowerCase() === record.staffEmail.trim().toLowerCase()
+    );
+  const displayRecordStaffName = (record: Pick<TrainingRecord, 'staffEmail' | 'staffName'>) =>
+    getStaffDisplayName(record.staffEmail, record.staffName, users, currentLang);
 
   // Review interaction states declared early to avoid Temporal Dead Zone (TS2448)
   const [reviewingRecord, setReviewingRecord] = useState<TrainingRecord | null>(null);
@@ -235,95 +76,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Attachment Viewer Interactive Modal States declared early to avoid Temporal Dead Zone (TS2448)
   const [previewAttachmentRecord, setPreviewAttachmentRecord] = useState<TrainingRecord | null>(null);
   const [zoomMultiplier, setZoomMultiplier] = useState<number>(1);
-  const [previewViewMode, setPreviewViewMode] = useState<'original' | 'digital'>('original');
-  const [showOcrHighlights, setShowOcrHighlights] = useState<boolean>(true);
-  const [isVerifyingIntegrity, setIsVerifyingIntegrity] = useState<boolean>(false);
-  const [integrityVerified, setIntegrityVerified] = useState<boolean | null>(null);
-
-  // Admin secret Google Drive attachment state triggers
-  const [drivePreviewUrl, setDrivePreviewUrl] = useState<string | null>(null);
-  const [isLoadingDriveFile, setIsLoadingDriveFile] = useState(false);
-  const [reviewingDrivePreviewUrl, setReviewingDrivePreviewUrl] = useState<string | null>(null);
-  const [isLoadingReviewingDriveFile, setIsLoadingReviewingDriveFile] = useState(false);
-
-  // Save/Upload processed files to Google Drive states during admin verification review
-  const [isAdminSyncingToDrive, setIsAdminSyncingToDrive] = useState(false);
-  const [adminDriveUploadError, setAdminDriveUploadError] = useState<string | null>(null);
-
-  // Synchronously decode Google Drive attachments for admin interactive previews
-  useEffect(() => {
-    let active = true;
-    if (previewAttachmentRecord && previewAttachmentRecord.driveFileId && googleToken) {
-      setIsLoadingDriveFile(true);
-      setDrivePreviewUrl(null);
-      import('../lib/googleDrive')
-        .then((m) => m.downloadFileFromGoogleDrive(previewAttachmentRecord.driveFileId!))
-        .then((blob) => {
-          if (active) {
-            const url = URL.createObjectURL(blob);
-            setDrivePreviewUrl(url);
-            setIsLoadingDriveFile(false);
-          }
-        })
-        .catch((err) => {
-          console.error("Error loaded Drive file", err);
-          if (active) {
-            setIsLoadingDriveFile(false);
-          }
-        });
-    } else {
-      setDrivePreviewUrl(null);
-      setIsLoadingDriveFile(false);
-    }
-
-    return () => {
-      active = false;
-      if (drivePreviewUrl) {
-        URL.revokeObjectURL(drivePreviewUrl);
-      }
-    };
-  }, [previewAttachmentRecord, googleToken]);
-
-  // Synchronously decode Google Drive attachments for inline audit workstations
-  useEffect(() => {
-    let active = true;
-    if (reviewingRecord && reviewingRecord.driveFileId && googleToken) {
-      setIsLoadingReviewingDriveFile(true);
-      setReviewingDrivePreviewUrl(null);
-      import('../lib/googleDrive')
-        .then((m) => m.downloadFileFromGoogleDrive(reviewingRecord.driveFileId!))
-        .then((blob) => {
-          if (active) {
-            const url = URL.createObjectURL(blob);
-            setReviewingDrivePreviewUrl(url);
-            setIsLoadingReviewingDriveFile(false);
-          }
-        })
-        .catch((err) => {
-          console.error("Error loaded Drive file", err);
-          if (active) {
-            setIsLoadingReviewingDriveFile(false);
-          }
-        });
-    } else {
-      setReviewingDrivePreviewUrl(null);
-      setIsLoadingReviewingDriveFile(false);
-    }
-
-    return () => {
-      active = false;
-      if (reviewingDrivePreviewUrl) {
-        URL.revokeObjectURL(reviewingDrivePreviewUrl);
-      }
-    };
-  }, [reviewingRecord, googleToken]);
 
   // Admin section tabs
-  const [adminTab, setAdminTab] = useState<'approvals' | 'staff-summary' | 'rules' | 'audit' | 'password' | 'staff-creation' | 'department-settings' | 'direct-bulk-entry'>('approvals');
+  const [adminTab, setAdminTab] = useState<'approvals' | 'staff-summary' | 'rules' | 'audit' | 'password' | 'staff-creation' | 'department-settings' | 'direct-bulk-entry' | 'evaluation-settings'>('approvals');
 
   // Guardrail: Reset HR Agent state if trying to access restricted admin tabs
   useEffect(() => {
-    if (currentUser.role === 'hr_agent' && ['rules', 'password', 'department-settings', 'audit'].includes(adminTab)) {
+    if (!canAccessAdminTab(currentUser, adminTab)) {
       setAdminTab('approvals');
     }
   }, [currentUser.role, adminTab]);
@@ -340,6 +99,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [deptFilter, setDeptFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [complianceFilter, setComplianceFilter] = useState<'all' | 'reached' | 'notReached'>('all');
+  const [auditDateFrom, setAuditDateFrom] = useState('');
+  const [auditDateTo, setAuditDateTo] = useState('');
+  const [auditActorRoleFilter, setAuditActorRoleFilter] = useState<'all' | 'hr_admin' | 'hr_agent' | 'staff' | 'system'>('all');
+  const [auditActionFilter, setAuditActionFilter] = useState<string>('all');
   
   // Rule editor inputs
   const [hoursPerPoint, setHoursPerPoint] = useState<number>(pointRule.hoursPerPoint);
@@ -401,6 +164,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [categoryNameEn, setCategoryNameEn] = useState('');
   const [categoryError, setCategoryError] = useState<string | null>(null);
   const [categorySuccess, setCategorySuccess] = useState<string | null>(null);
+  const [skillAreas, setSkillAreas] = useState<SkillArea[]>(() => getSkillAreas());
+  const [editingSkillAreaId, setEditingSkillAreaId] = useState<string | null>(null);
+  const [newSkillAreaId, setNewSkillAreaId] = useState('');
+  const [skillAreaNameZh, setSkillAreaNameZh] = useState('');
+  const [skillAreaNameEn, setSkillAreaNameEn] = useState('');
+  const [skillAreaError, setSkillAreaError] = useState<string | null>(null);
+  const [skillAreaSuccess, setSkillAreaSuccess] = useState<string | null>(null);
 
   // Sync default creation department selection
   React.useEffect(() => {
@@ -435,11 +205,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [entryMode, setEntryMode] = useState<'individual' | 'bulk'>('individual');
   const [bulkSelectedUserIds, setBulkSelectedUserIds] = useState<string[]>([]);
   const [directStaffId, setDirectStaffId] = useState<string>(''); // For single staff mode
+  const [recipientSortField, setRecipientSortField] = useState<'staffNo' | 'name' | 'department'>('staffNo');
+  const [recipientSortOrder, setRecipientSortOrder] = useState<'asc' | 'desc'>('asc');
   const [entryTitle, setEntryTitle] = useState('');
   const [entryOrganiser, setEntryOrganiser] = useState('');
   const [entryType, setEntryType] = useState<TrainingType>(() => {
     const cats = getCategories();
     return cats.length > 0 ? cats[0].id : 'internal';
+  });
+  const [entrySkillArea, setEntrySkillArea] = useState<string>(() => {
+    const areas = getSkillAreas();
+    return areas.length > 0 ? areas[0].id : 'communication';
   });
   const [entryDate, setEntryDate] = useState(new Date().toISOString().split('T')[0]);
   const [entryEndDate, setEntryEndDate] = useState('');
@@ -451,8 +227,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [entryStatus, setEntryStatus] = useState<'Verified' | 'Pending Verification'>('Verified');
   const [entryError, setEntryError] = useState<string | null>(null);
   const [entrySuccess, setEntrySuccess] = useState<boolean>(false);
+  const [editingEvaluationTemplateId, setEditingEvaluationTemplateId] = useState<string | null>(null);
+  const [evaluationTemplateTitle, setEvaluationTemplateTitle] = useState('');
+  const [evaluationTemplateDesc, setEvaluationTemplateDesc] = useState('');
+  const [evaluationQuestionDraft, setEvaluationQuestionDraft] = useState('');
+  const [evaluationQuestionType, setEvaluationQuestionType] = useState<'rating' | 'text'>('rating');
+  const [evaluationDraftQuestions, setEvaluationDraftQuestions] = useState<EvaluationTemplate['questions']>([]);
 
   const staffUsers = users.filter(usr => usr.role === 'staff');
+  const sortedRecipientStaff = [...staffUsers].sort((left, right) => {
+    const leftValue = recipientSortField === 'staffNo'
+      ? left.staffNo?.trim() || ''
+      : recipientSortField === 'department'
+        ? left.department?.trim() || ''
+        : getUserDisplayName(left, currentLang);
+    const rightValue = recipientSortField === 'staffNo'
+      ? right.staffNo?.trim() || ''
+      : recipientSortField === 'department'
+        ? right.department?.trim() || ''
+        : getUserDisplayName(right, currentLang);
+
+    if (!leftValue && rightValue) return 1;
+    if (leftValue && !rightValue) return -1;
+
+    const comparison = leftValue.localeCompare(rightValue, undefined, {
+      numeric: true,
+      sensitivity: 'base'
+    });
+    return recipientSortOrder === 'asc' ? comparison : -comparison;
+  });
 
   // Summary logic
   const totalSubmissionsCount = records.length;
@@ -591,6 +394,154 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setCategorySuccess(currentLang === 'zh' ? '🔄 已恢复默认培训类别设置！' : '🔄 Categories reset to defaults!');
       cancelEditCategory();
     }
+  };
+
+  const handleSkillAreaCreateOrUpdate = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSkillAreaError(null);
+    setSkillAreaSuccess(null);
+
+    const cleanId = newSkillAreaId.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    const cleanZh = skillAreaNameZh.trim();
+    const cleanEn = skillAreaNameEn.trim();
+
+    if (!cleanZh || !cleanEn) {
+      setSkillAreaError(currentLang === 'zh' ? '技能领域中文及英文名称均不能为空！' : 'Both Chinese and English skill area names are required.');
+      return;
+    }
+
+    if (editingSkillAreaId) {
+      const updated = skillAreas.map(area =>
+        area.id === editingSkillAreaId ? { ...area, nameZh: cleanZh, nameEn: cleanEn } : area
+      );
+      saveSkillAreas(updated);
+      setSkillAreas(updated);
+      setSkillAreaSuccess(currentLang === 'zh' ? '✅ 技能领域更新成功！' : '✅ Skill area updated successfully!');
+      setEditingSkillAreaId(null);
+      setNewSkillAreaId('');
+      setSkillAreaNameZh('');
+      setSkillAreaNameEn('');
+      return;
+    }
+
+    if (!cleanId) {
+      setSkillAreaError(currentLang === 'zh' ? '技能领域唯一代码（ID）无效或未填！' : 'Skill area unique code (ID) is invalid.');
+      return;
+    }
+    if (skillAreas.some(area => area.id.toLowerCase() === cleanId)) {
+      setSkillAreaError(currentLang === 'zh' ? '此技能领域代码已存在！' : 'This skill area code already exists.');
+      return;
+    }
+
+    const updated = [...skillAreas, { id: cleanId, nameZh: cleanZh, nameEn: cleanEn }];
+    saveSkillAreas(updated);
+    setSkillAreas(updated);
+    setSkillAreaSuccess(currentLang === 'zh' ? '🎉 新增技能领域成功！' : '🎉 New skill area created!');
+    setNewSkillAreaId('');
+    setSkillAreaNameZh('');
+    setSkillAreaNameEn('');
+  };
+
+  const startEditSkillArea = (area: SkillArea) => {
+    setEditingSkillAreaId(area.id);
+    setNewSkillAreaId(area.id);
+    setSkillAreaNameZh(area.nameZh);
+    setSkillAreaNameEn(area.nameEn);
+    setSkillAreaError(null);
+    setSkillAreaSuccess(null);
+  };
+
+  const cancelEditSkillArea = () => {
+    setEditingSkillAreaId(null);
+    setNewSkillAreaId('');
+    setSkillAreaNameZh('');
+    setSkillAreaNameEn('');
+    setSkillAreaError(null);
+    setSkillAreaSuccess(null);
+  };
+
+  const handleDeleteSkillArea = (id: string) => {
+    if (skillAreas.length <= 1) {
+      setSkillAreaError(currentLang === 'zh' ? '※ 系统必须保留至少 1 个技能领域！' : '※ The system requires at least 1 skill area.');
+      return;
+    }
+    if (window.confirm(currentLang === 'zh' ? `确定要删除技能领域 [${id}] 吗？` : `Delete skill area [${id}]?`)) {
+      const filtered = skillAreas.filter(area => area.id !== id);
+      saveSkillAreas(filtered);
+      setSkillAreas(filtered);
+      setSkillAreaSuccess(currentLang === 'zh' ? '🗑️ 技能领域已被移除。' : '🗑️ Skill area deleted successfully.');
+      cancelEditSkillArea();
+    }
+  };
+
+  const handleResetSkillAreasToDefault = () => {
+    if (window.confirm(currentLang === 'zh' ? '确定要恢复默认技能领域吗？' : 'Reset skill areas to defaults?')) {
+      saveSkillAreas(DEFAULT_SKILL_AREAS);
+      setSkillAreas(DEFAULT_SKILL_AREAS);
+      setSkillAreaSuccess(currentLang === 'zh' ? '🔄 已恢复默认技能领域设置！' : '🔄 Skill areas reset to defaults!');
+      cancelEditSkillArea();
+    }
+  };
+
+  const resetEvaluationTemplateForm = () => {
+    setEditingEvaluationTemplateId(null);
+    setEvaluationTemplateTitle('');
+    setEvaluationTemplateDesc('');
+    setEvaluationQuestionDraft('');
+    setEvaluationQuestionType('rating');
+    setEvaluationDraftQuestions([]);
+  };
+
+  const startEditEvaluationTemplate = (template: EvaluationTemplate) => {
+    setEditingEvaluationTemplateId(template.id);
+    setEvaluationTemplateTitle(template.title);
+    setEvaluationTemplateDesc(template.description || '');
+    setEvaluationDraftQuestions(template.questions);
+    setEvaluationQuestionDraft('');
+    setEvaluationQuestionType('rating');
+  };
+
+  const addEvaluationQuestionToDraft = () => {
+    const prompt = evaluationQuestionDraft.trim();
+    if (!prompt) return;
+    setEvaluationDraftQuestions([
+      ...evaluationDraftQuestions,
+      {
+        id: `q-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+        prompt,
+        type: evaluationQuestionType
+      }
+    ]);
+    setEvaluationQuestionDraft('');
+  };
+
+  const saveEvaluationTemplate = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!evaluationTemplateTitle.trim() || evaluationDraftQuestions.length === 0) {
+      alert(currentLang === 'zh' ? '请填写模板名称并至少添加一个问题。' : 'Please enter a template title and at least one question.');
+      return;
+    }
+
+    const template: EvaluationTemplate = {
+      id: editingEvaluationTemplateId || `eval-template-${Date.now()}`,
+      title: evaluationTemplateTitle.trim(),
+      description: evaluationTemplateDesc.trim() || undefined,
+      questions: evaluationDraftQuestions,
+      createdAt: editingEvaluationTemplateId
+        ? evaluationTemplates.find(item => item.id === editingEvaluationTemplateId)?.createdAt || new Date().toISOString()
+        : new Date().toISOString()
+    };
+    const updated = editingEvaluationTemplateId
+      ? evaluationTemplates.map(item => item.id === editingEvaluationTemplateId ? template : item)
+      : [template, ...evaluationTemplates];
+    onSaveEvaluationTemplates(updated);
+    resetEvaluationTemplateForm();
+  };
+
+  const deleteEvaluationTemplate = (id: string) => {
+    if (!window.confirm(currentLang === 'zh' ? '确定删除此评价模板？' : 'Delete this evaluation template?')) return;
+    onSaveEvaluationTemplates(evaluationTemplates.filter(template => template.id !== id));
+    if (editingEvaluationTemplateId === id) resetEvaluationTemplateForm();
   };
 
   // Handles updating the HR admin password setting
@@ -765,12 +716,46 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     // Detect if first line is a header
     const firstLineLower = lines[0].toLowerCase();
-    const isHeader = firstLineLower.includes('email') || firstLineLower.includes('name') || firstLineLower.includes('chinese') || firstLineLower.includes('english') || firstLineLower.includes('部门') || firstLineLower.includes('邮箱') || firstLineLower.includes('职员号') || firstLineLower.includes('no');
+    const isHeader =
+      firstLineLower.includes('email') ||
+      firstLineLower.includes('name') ||
+      firstLineLower.includes('chinese') ||
+      firstLineLower.includes('english') ||
+      firstLineLower.includes('staff no') ||
+      firstLineLower.includes('部门') ||
+      firstLineLower.includes('邮箱') ||
+      firstLineLower.includes('职员编号') ||
+      firstLineLower.includes('职员号');
     if (isHeader) {
       startIdx = 1;
     }
 
     const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const parseCsvLine = (line: string) => {
+      const values: string[] = [];
+      let value = '';
+      let inQuotes = false;
+
+      for (let index = 0; index < line.length; index++) {
+        const character = line[index];
+        if (character === '"') {
+          if (inQuotes && line[index + 1] === '"') {
+            value += '"';
+            index++;
+          } else {
+            inQuotes = !inQuotes;
+          }
+        } else if (character === ',' && !inQuotes) {
+          values.push(value.trim());
+          value = '';
+        } else {
+          value += character;
+        }
+      }
+
+      values.push(value.trim());
+      return values;
+    };
 
     for (let i = startIdx; i < lines.length; i++) {
       const line = lines[i].trim();
@@ -778,52 +763,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       let parts: string[] = [];
       if (sep === ',') {
-        // parse CSV line with double quotes
-        const matchRegex = /(".*?"|[^",\s]+)(?=\s*,|\s*$)/g;
-        let matches = line.match(matchRegex) || [];
-        if (matches.length === 0) {
-          parts = line.split(',');
-        } else {
-          parts = matches.map(m => m.replace(/^"|"$/g, '').trim());
-        }
+        parts = parseCsvLine(line);
       } else {
         parts = line.split(sep).map(p => p.trim());
       }
 
-      if (parts.length < 3) {
-        continue; // Must contain at least English Name, Chinese Name, and email
+      if (parts.length < 7) {
+        continue;
       }
 
-      let staffNoValue = '';
-      let engName = '';
-      let chiName = '';
-      let emailValue = '';
-      let password = 'staff123';
-      let rawDept = '';
-      let targetPoints = 10;
-
-      // Detect column scheme
-      // If parts[3] looks like an email, we have: staffNo, engName, chiName, email, password, department, targetPoints (7 cols)
-      // Otherwise parts[2] is likely the email: engName, chiName, email, password, department, targetPoints (6 cols)
-      if (parts[3] && emailPattern.test(parts[3])) {
-        staffNoValue = parts[0]?.trim() || '';
-        engName = parts[1]?.trim() || '';
-        chiName = parts[2]?.trim() || '';
-        emailValue = parts[3]?.trim().toLowerCase();
-        password = parts[4]?.trim() || 'staff123';
-        rawDept = parts[5]?.trim() || '';
-        targetPoints = Number(parts[6]) || 10;
-      } else {
-        staffNoValue = '';
-        engName = parts[0]?.trim() || '';
-        chiName = parts[1]?.trim() || '';
-        emailValue = parts[2]?.trim().toLowerCase() || '';
-        password = parts[3]?.trim() || 'staff123';
-        rawDept = parts[4]?.trim() || '';
-        targetPoints = Number(parts[5]) || 10;
-      }
+      const staffNoValue = parts[0]?.trim() || '';
+      const engName = parts[1]?.trim() || '';
+      const chiName = parts[2]?.trim() || '';
+      const emailValue = parts[3]?.trim().toLowerCase() || '';
+      const password = parts[4]?.trim() || 'staff123';
+      const rawDept = parts[5]?.trim() || '';
+      const targetPoints = Number(parts[6]) || 10;
       
-      if (!engName || !chiName || !emailValue || !emailPattern.test(emailValue)) {
+      if (!staffNoValue || !engName || !chiName || !emailValue || !emailPattern.test(emailValue)) {
         continue;
       }
 
@@ -897,10 +854,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const downloadBulkTemplate = () => {
-    const csvContent = "data:text/csv;charset=utf-8,\uFEFF" + 
-      "English Name,Chinese Name,Email,Password,Department,Annual Target Points\n" + 
-      "Wong Ken Ming,黄建明,kmwong@dongzong.my,staff123," + (departments[0] || 'Information Technology Department (资讯处)') + ",10\n" + 
-      "Tan Mei Ling,陈美玲,mltan@dongzong.my,staff456," + (departments[0] || 'Information Technology Department (资讯处)') + ",12\n";
+    const escapeCsv = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
+    const sampleDepartment = departments[0] || 'Information Technology Department (资讯处)';
+    const rows = [
+      ['Staff No.', 'English Name', 'Chinese Name', 'Email', 'Password', 'Department', 'Annual Target Points'],
+      ['000431', 'Wong Ken Ming', '黄建明', 'kmwong@dongzong.my', 'staff123', sampleDepartment, 10],
+      ['000432', 'Tan Mei Ling', '陈美玲', 'mltan@dongzong.my', 'staff456', sampleDepartment, 12]
+    ];
+    const csvContent = "data:text/csv;charset=utf-8,\uFEFF" +
+      rows.map(row => row.map(escapeCsv).join(',')).join('\n');
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
@@ -964,8 +926,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     if (window.confirm(
       currentLang === 'zh'
-        ? `❓ 确定要彻底注销/删除职员 "${profile.chineseName} (${profile.name})" 的账号吗？该操作会将此账号从董总花名册中永久清除。`
-        : `Are you sure you want to permanently delete the staff account for "${profile.chineseName} (${profile.name})"?`
+        ? `❓ 确定要彻底注销/删除职员 "${getUserDisplayName(profile, currentLang)}" 的账号吗？该操作会将此账号从董总花名册中永久清除。`
+        : `Are you sure you want to permanently delete the staff account for "${getUserDisplayName(profile, currentLang)}"?`
     )) {
       onDeleteStaffAccount(profile.id);
       
@@ -1048,7 +1010,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     // Safeguard: Do not allow deletion of default departments if children are mapped to it!
     const activeStaff = users.filter(usr => usr.department === dept);
     if (activeStaff.length > 0) {
-      const staffNames = activeStaff.map(s => `${s.chineseName} (${s.name})`).slice(0, 3).join(', ');
+      const staffNames = activeStaff.map((staff) => getUserDisplayName(staff, currentLang)).slice(0, 3).join(', ');
       setDeptError(
         currentLang === 'zh'
           ? `※ 无法删除该部门！系统目前有 ${activeStaff.length} 名教职员（如 ${staffNames} 等）归属于本部门下。请首先去教职员管理重置或修改这些职员的部门，然后再执行删除。`
@@ -1109,7 +1071,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     // Build the records
     const newRecordsList: TrainingRecord[] = targetUsers.map(u => ({
       id: `rec-direct-${Date.now()}-${Math.floor(Math.random() * 100000)}`,
-      staffName: u.chineseName ? `${u.chineseName} (${u.name})` : u.name,
+      staffName: u.name || u.chineseName,
       staffEmail: u.email,
       department: u.department,
       title: entryTitle.trim(),
@@ -1120,6 +1082,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       duration: Number(entryDuration),
       venue: entryVenue.trim() || (currentLang === 'zh' ? '董总多功能厅 (Dong Zong Hall)' : 'Dong Zong Multi-Purpose Hall'),
       description: entryDescription.trim() || (currentLang === 'zh' ? '由培训/人事管理员统一录入并核实的学时记录。' : 'Direct training credit assigned and verified by Administrator.'),
+      skillArea: entrySkillArea,
       lecturer: entryLecturer ? entryLecturer.trim() : undefined,
       trainingTime: entryTrainingTime ? entryTrainingTime.trim() : undefined,
       submissionDate: new Date().toISOString().split('T')[0],
@@ -1158,48 +1121,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Submits the HR review decision
   const handleReviewSubmission = async (status: 'Verified' | 'Rejected') => {
     if (!reviewingRecord) return;
+    const latestRecord = records.find(record => record.id === reviewingRecord.id);
+    if (hasRecordConflict(latestRecord, reviewingRecord)) {
+      alert(currentLang === 'zh'
+        ? '此申报记录已被其他用户更新。为避免覆盖资料，请重新打开最新记录后再审核。'
+        : 'This claim was updated by another user. To avoid overwriting changes, please reopen the latest record before reviewing.');
+      setReviewingRecord(null);
+      setReviewRemarks('');
+      return;
+    }
     if (currentUser.role === 'hr_agent' && reviewingRecord.staffEmail === currentUser.email) {
       alert(currentLang === 'zh' ? '※ 安全限制：您不能审核或批准您自己提交的申报记录。' : 'Security Guardrail: Self-auditing is strictly forbidden.');
       return;
     }
+    if (status === 'Rejected' && !reviewRemarks.trim()) {
+      alert(currentLang === 'zh'
+        ? 'HR 驳回职员培训申报时必须填写原因，不能使用系统自动生成原因。'
+        : 'HR must enter a rejection reason before returning a staff training submission.');
+      return;
+    }
     const finalRemarks = reviewRemarks.trim() || (
-      status === 'Rejected' 
-        ? (currentLang === 'zh' ? '已退回申报，请核对信息并重新提交。' : 'Claim returned for correction. Please check details and resubmit.') 
-        : (currentLang === 'zh' ? '经审核确认无误，学时入账。' : 'Claim verified. Credits successfully added.')
+      currentLang === 'zh' ? '经审核确认无误，学时入账。' : 'Claim verified. Credits successfully added.'
     );
 
-    let finalDriveId = reviewingRecord.driveFileId;
-    let finalDriveUrl = reviewingRecord.driveFileUrl;
-
-    if (status === 'Verified' && reviewingRecord.fileData && !reviewingRecord.driveFileId && googleToken) {
-      setIsAdminSyncingToDrive(true);
-      setAdminDriveUploadError(null);
-      try {
-        const { uploadBase64ToGoogleDrive } = await import('../lib/googleDrive');
-        const res = await uploadBase64ToGoogleDrive(reviewingRecord.fileData, reviewingRecord.fileName || 'attachment_proof.pdf', {
-          applicant: reviewingRecord.staffName,
-          title: reviewingRecord.title,
-        });
-        finalDriveId = res.fileId;
-        finalDriveUrl = res.webViewLink;
-      } catch (err: any) {
-        console.error("Failed to sync processed attachment to Google Drive:", err);
-        setAdminDriveUploadError(err.message || 'Drive sync failed');
-        const proceed = confirm(
-          currentLang === 'zh'
-            ? '上传到 Google Drive 失败：' + (err.message || '') + '\n是否仍核准该申请？'
-            : 'Google Drive sync failed: ' + (err.message || '') + '\nDo you still want to verify and approve anyway?'
-        );
-        if (!proceed) {
-          setIsAdminSyncingToDrive(false);
-          return; // Abort
-        }
-      } finally {
-        setIsAdminSyncingToDrive(false);
-      }
-    }
-
-    onVerifyRecord(reviewingRecord.id, status, finalRemarks, Number(reviewHours), finalDriveId, finalDriveUrl);
+    onVerifyRecord(reviewingRecord.id, status, finalRemarks, Number(reviewHours));
     setReviewingRecord(null);
     setReviewRemarks('');
   };
@@ -1208,6 +1153,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleAdminRecordEdit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingRecord) return;
+    const latestRecord = records.find(record => record.id === editingRecord.id);
+    if (hasRecordConflict(latestRecord, editingRecord)) {
+      alert(currentLang === 'zh'
+        ? '此申报记录已被其他用户更新。为避免覆盖资料，请重新打开最新记录后再编辑。'
+        : 'This claim was updated by another user. To avoid overwriting changes, please reopen the latest record before editing.');
+      setEditingRecord(null);
+      return;
+    }
     onEditRecordByAdmin(editingRecord.id, {
       title: editTitle,
       organiser: editOrganiser,
@@ -1238,10 +1191,80 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     document.body.removeChild(link);
   };
 
+  const filteredAuditLogs = auditLogs.filter((log) => {
+    const parsedTimestamp = Date.parse(log.timestamp);
+    const logDate = Number.isNaN(parsedTimestamp) ? '' : new Date(parsedTimestamp).toISOString().slice(0, 10);
+    const role = log.actorRole || 'system';
+    const matchesDateFrom = !auditDateFrom || (logDate && logDate >= auditDateFrom);
+    const matchesDateTo = !auditDateTo || (logDate && logDate <= auditDateTo);
+    const matchesRole = auditActorRoleFilter === 'all' || role === auditActorRoleFilter;
+    const matchesAction = auditActionFilter === 'all' || log.action === auditActionFilter;
+    return matchesDateFrom && matchesDateTo && matchesRole && matchesAction;
+  });
+
+  const auditActionOptions = Array.from(new Set(auditLogs.map(log => log.action))).sort();
+
+  const handleExportAuditLogs = () => {
+    const escapeCsv = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const rows = filteredAuditLogs.map((log) => {
+      const record = records.find((item) => item.id === log.recordId);
+      const targetName = record ? displayRecordStaffName(record) : log.staffName;
+      const actorRole = log.actorRole === 'hr_admin'
+        ? 'HR Admin'
+        : log.actorRole === 'hr_agent'
+          ? 'HR Agent'
+          : log.actorRole === 'staff'
+            ? 'Staff'
+            : 'System';
+
+      return [
+        log.id,
+        log.timestamp,
+        log.actorName,
+        actorRole,
+        log.actorEmail || '',
+        log.action,
+        targetName,
+        log.recordId,
+        log.recordTitle,
+        log.remarks || ''
+      ].map(escapeCsv).join(',');
+    });
+
+    const csvContent = "data:text/csv;charset=utf-8,\uFEFF" + [
+      'Log ID,Timestamp,Actor Name,Actor Role,Actor Email,Action,Target,Record ID,Item / Activity,Remarks',
+      ...rows
+    ].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `Dong_Zong_System_Activity_Logbook_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleExportSystemBackup = async () => {
+    try {
+      const backup = await fetchBackup();
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json;charset=utf-8' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `dztraining-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(link.href);
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Backup export failed.');
+    }
+  };
+
   // Filter records
   const filteredRecords = records.filter(rec => {
     const matchesSearch = rec.title.toLowerCase().includes(searchQuery.toLowerCase()) || 
-                          rec.staffName.toLowerCase().includes(searchQuery.toLowerCase()) || 
+                          displayRecordStaffName(rec).toLowerCase().includes(searchQuery.toLowerCase()) ||
+                          rec.staffName.toLowerCase().includes(searchQuery.toLowerCase()) ||
                           rec.organiser.toLowerCase().includes(searchQuery.toLowerCase());
     
     // Exact division match
@@ -1250,6 +1273,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     return matchesSearch && matchesDept && matchesStatus;
   });
+
+  const recentAuditCount = auditLogs.slice(0, 10).length;
+  const hrActionCount = filteredAuditLogs.filter(log => log.actorRole === 'hr_admin' || log.actorRole === 'hr_agent').length;
+  const staffActionCount = filteredAuditLogs.filter(log => log.actorRole === 'staff').length;
 
   return (
     <div className="space-y-6">
@@ -1268,10 +1295,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {adminTab === 'approvals' && (currentLang === 'zh' ? '未审与所有申报' : 'All Submissions')}
               {adminTab === 'staff-summary' && (currentLang === 'zh' ? '教师与职员档案汇总' : 'Staff Archives')}
               {adminTab === 'direct-bulk-entry' && (currentLang === 'zh' ? '代录系统与发证' : 'Direct & Bulk Entry')}
-              {adminTab === 'rules' && (currentLang === 'zh' ? '学时换算积分标准' : 'Rule Scheme')}
+              {adminTab === 'rules' && (currentLang === 'zh' ? '积分与标准制定' : 'Points & Standards')}
               {adminTab === 'password' && (currentLang === 'zh' ? '安全设置与验证锁' : 'Security Locks')}
               {adminTab === 'staff-creation' && (currentLang === 'zh' ? '账号创建中心' : 'Staffs Setup')}
               {adminTab === 'department-settings' && (currentLang === 'zh' ? '部门系统设置' : 'Depts Setup')}
+              {adminTab === 'evaluation-settings' && (currentLang === 'zh' ? '培训评价模板' : 'Evaluation Templates')}
               {adminTab === 'audit' && (currentLang === 'zh' ? '系统核查审计日志' : 'Audit Logs')}
             </span>
           </div>
@@ -1342,7 +1370,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <Award className="w-4 h-4 text-amber-600 animate-pulse shrink-0" />
               <span className="font-extrabold">{currentLang === 'zh' ? '代录与批量发证' : 'Direct & Bulk Entry'}</span>
             </button>
-            {currentUser.role === 'hr_admin' && (
+            {(currentUser.role === 'hr_admin' || currentUser.role === 'hr_agent') && (
               <button
                 onClick={() => {
                   setAdminTab('rules');
@@ -1358,7 +1386,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <span>{t.pointScheme}</span>
               </button>
             )}
-            {currentUser.role === 'hr_admin' && (
+            {(currentUser.role === 'hr_admin' || currentUser.role === 'hr_agent') && (
               <button
                 onClick={() => {
                   setAdminTab('password');
@@ -1374,6 +1402,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <span>{currentLang === 'zh' ? '管理员审核密码设置' : 'Security Settings'}</span>
               </button>
             )}
+            <button
+              onClick={() => {
+                setAdminTab('evaluation-settings');
+                if (window.innerWidth < 1024) setIsMenuCollapsed(true);
+              }}
+              className={`py-3.5 px-5 text-xs sm:text-sm font-semibold tracking-wide border-b-2 transition duration-150 flex items-center space-x-2 ${
+                adminTab === 'evaluation-settings'
+                  ? 'border-blue-600 text-blue-700 font-bold'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <FileEdit className="w-4 h-4 shrink-0" />
+              <span>{currentLang === 'zh' ? '培训评价模板' : 'Evaluation Templates'}</span>
+            </button>
             <button
               onClick={() => {
                 setAdminTab('staff-creation');
@@ -1417,7 +1459,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 }`}
               >
                 <ListCollapse className="w-4 h-4 shrink-0" />
-                <span>{currentLang === 'zh' ? '系统核实日志' : 'HR Audit Logbook'}</span>
+                <span>{currentLang === 'zh' ? '系统核实日志' : 'System Activity Logbook'}</span>
               </button>
             )}
           </div>
@@ -1433,11 +1475,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {adminTab === 'approvals' && (currentLang === 'zh' ? `${t.allSubmissions} (${pendingCount})` : `${t.allSubmissions} (${pendingCount})`)}
                 {adminTab === 'staff-summary' && (currentLang === 'zh' ? t.staffProfiles : 'Staff Profiles')}
                 {adminTab === 'direct-bulk-entry' && (currentLang === 'zh' ? '代录与批量发证' : 'Direct & Bulk Entry')}
-                {adminTab === 'rules' && (currentLang === 'zh' ? t.pointScheme : 'Point Scheme')}
+                {adminTab === 'rules' && t.pointScheme}
                 {adminTab === 'password' && (currentLang === 'zh' ? '管理员审核密码设置' : 'Security Settings')}
                 {adminTab === 'staff-creation' && (currentLang === 'zh' ? '职员账号创建中心' : 'Staff Register Station')}
                 {adminTab === 'department-settings' && (currentLang === 'zh' ? '处室/部门管理设置' : 'Department Settings')}
-                {adminTab === 'audit' && (currentLang === 'zh' ? '系统核实日志' : 'HR Audit Logbook')}
+                {adminTab === 'evaluation-settings' && (currentLang === 'zh' ? '培训评价模板设置' : 'Evaluation Template Settings')}
+                {adminTab === 'audit' && (currentLang === 'zh' ? '系统核实日志' : 'System Activity Logbook')}
               </span>
             </div>
             <button
@@ -1449,6 +1492,63 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
           </div>
         )}
+      </div>
+
+      {/* PRIORITY ACTIONS */}
+      <div className="bg-gradient-to-r from-slate-950 via-blue-950 to-indigo-950 text-white rounded-3xl border border-slate-800 p-5 md:p-6 shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <div className="text-[10px] font-black tracking-[0.25em] uppercase text-amber-300">
+              {currentLang === 'zh' ? '今日优先处理' : 'Today Priority Desk'}
+            </div>
+            <h3 className="text-xl font-black mt-1">
+              {currentLang === 'zh' ? '先处理最影响流程的项目' : 'Start with the work that blocks the workflow'}
+            </h3>
+            <p className="text-xs text-blue-100 mt-1">
+              {currentLang === 'zh' ? '系统已把待核实、未达标与近期活动整理成快捷入口。' : 'Pending reviews, below-target staff, and recent activity are grouped as quick actions.'}
+            </p>
+          </div>
+          <div className={`grid grid-cols-1 ${currentUser.role === 'hr_admin' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3 w-full lg:w-auto`}>
+            <button
+              type="button"
+              onClick={() => {
+                setAdminTab('approvals');
+                setStatusFilter('Pending Verification');
+                setDeptFilter('all');
+                setSearchQuery('');
+              }}
+              className="bg-white/10 hover:bg-white/15 border border-white/15 rounded-2xl p-4 text-left transition"
+            >
+              <div className="text-2xl font-black text-amber-300">{pendingCount}</div>
+              <div className="text-xs font-bold">{currentLang === 'zh' ? '待核实申报' : 'Pending Reviews'}</div>
+              <div className="text-[10px] text-blue-100 mt-1">{currentLang === 'zh' ? '立即进入审核队列' : 'Open review queue'}</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAdminTab('staff-summary');
+                setComplianceFilter('notReached');
+                setSearchQuery('');
+              }}
+              className="bg-white/10 hover:bg-white/15 border border-white/15 rounded-2xl p-4 text-left transition"
+            >
+              <div className="text-2xl font-black text-rose-300">{notReachedCount}</div>
+              <div className="text-xs font-bold">{currentLang === 'zh' ? '未达标职员' : 'Below Target Staff'}</div>
+              <div className="text-[10px] text-blue-100 mt-1">{currentLang === 'zh' ? '查看年度积分风险' : 'View annual point risk'}</div>
+            </button>
+            {currentUser.role === 'hr_admin' && (
+              <button
+                type="button"
+                onClick={() => setAdminTab('audit')}
+                className="bg-white/10 hover:bg-white/15 border border-white/15 rounded-2xl p-4 text-left transition"
+              >
+                <div className="text-2xl font-black text-emerald-300">{recentAuditCount}</div>
+                <div className="text-xs font-bold">{currentLang === 'zh' ? '近期活动' : 'Recent Activity'}</div>
+                <div className="text-[10px] text-blue-100 mt-1">{currentLang === 'zh' ? '检查系统追溯记录' : 'Review audit trail'}</div>
+              </button>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* METRICS STACK */}
@@ -1667,7 +1767,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <table className="w-full text-left text-sm border-collapse">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase text-xs tracking-wider">
-                      <th className="p-4">{t.staffName}</th>
+                      <th className="p-4">{currentLang === 'zh' ? '职员姓名 / 编号' : 'Staff Name / No.'}</th>
                       <th className="p-4">{t.trainingTitle}</th>
                       <th className="p-4">{t.durationHours}</th>
                       <th className="p-4">{t.status}</th>
@@ -1675,11 +1775,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredRecords.map((rec) => (
+                    {filteredRecords.map((rec) => {
+                      const staff = getRecordStaff(rec);
+                      return (
                       <tr key={rec.id} className="hover:bg-slate-50/50 transition duration-150">
                         <td className="p-4 whitespace-nowrap">
-                          <div className="font-bold text-slate-800">{rec.staffName}</div>
-                          <div className="text-xs text-slate-400 font-mono">{rec.department.split(' ')[0]}</div>
+                          <div className="font-bold text-slate-800">{displayRecordStaffName(rec)}</div>
+                          {staff && (
+                            <div className="mt-0.5 text-xs text-slate-400">
+                              {currentLang === 'zh'
+                                ? staff.name
+                                : staff.chineseName}
+                            </div>
+                          )}
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-blue-700">
+                              {currentLang === 'zh' ? '职员编号' : 'Staff No.'}: {staff?.staffNo || 'N/A'}
+                            </span>
+                            <span className="text-xs text-slate-400 font-mono">{rec.department.split(' ')[0]}</span>
+                          </div>
                         </td>
                         <td className="p-4">
                           <div className="font-semibold text-slate-800 leading-tight">{rec.title}</div>
@@ -1690,8 +1804,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               onClick={() => {
                                 setPreviewAttachmentRecord(rec);
                                 setZoomMultiplier(1);
-                                setIntegrityVerified(null);
-                                setIsVerifyingIntegrity(false);
                               }}
                               className="mt-1.5 flex items-center gap-1 text-[11px] text-emerald-700 bg-emerald-50/70 border border-emerald-200 hover:bg-emerald-100/70 hover:text-emerald-800 rounded-lg px-2 py-0.5 w-fit transition cursor-pointer"
                               title={currentLang === 'zh' ? '查看附件审查报告' : 'Inspect training attachment'}
@@ -1762,14 +1874,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
 
               {/* Mobile Card Stack Layout */}
               <div className="block md:hidden space-y-4">
-                {filteredRecords.map((rec) => (
+                {filteredRecords.map((rec) => {
+                  const staff = getRecordStaff(rec);
+                  return (
                   <div 
                     key={rec.id} 
                     className="p-4 bg-slate-50/55 rounded-2xl border border-slate-200 space-y-3 shadow-xs"
@@ -1777,10 +1892,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="flex justify-between items-start gap-2">
                       <div className="space-y-0.5">
                         <h4 className="font-black text-slate-850 text-sm leading-snug">
-                          {rec.staffName}
+                          {displayRecordStaffName(rec)}
                         </h4>
+                        {staff && (
+                          <div className="text-[11px] text-slate-500">
+                            {currentLang === 'zh' ? staff.name : staff.chineseName}
+                          </div>
+                        )}
                         <div className="text-[11px] font-bold text-slate-400 font-mono tracking-tight">
-                          {rec.department.split(' ')[0]} • {rec.date}
+                          {currentLang === 'zh' ? '职员编号' : 'Staff No.'}: {staff?.staffNo || 'N/A'} • {rec.department.split(' ')[0]} • {rec.date}
                         </div>
                       </div>
                       <span className={`inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
@@ -1811,8 +1931,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onClick={() => {
                           setPreviewAttachmentRecord(rec);
                           setZoomMultiplier(1);
-                          setIntegrityVerified(null);
-                          setIsVerifyingIntegrity(false);
                         }}
                         className="flex items-center gap-1.5 text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50/80 border border-emerald-200 rounded-lg px-2.5 py-1 w-full transition cursor-pointer"
                       >
@@ -1867,7 +1985,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -2011,7 +2130,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <tr key={usr.id} className="hover:bg-slate-50/50 transition duration-100">
                         <td className="p-4">
                           <div className="font-bold text-slate-800 flex items-center gap-1.5 flex-wrap">
-                            <span>{usr.chineseName} ({usr.name})</span>
+                            <span>{getUserDisplayName(usr, currentLang)}</span>
                             {usr.staffNo && (
                               <span className="font-mono bg-blue-50 text-blue-700 text-[10px] px-1.5 py-0.2 rounded border border-blue-150 font-bold">
                                 {usr.staffNo}
@@ -2070,8 +2189,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="flex justify-between items-start gap-2.5">
                       <div className="space-y-0.5 min-w-0">
                         <h4 className="font-extrabold text-slate-800 text-sm truncate flex items-center gap-1.5">
-                          <span>{usr.chineseName}</span>
-                          <span className="text-xs text-slate-400 font-normal">({usr.name})</span>
+                          <span>{getUserDisplayName(usr, currentLang)}</span>
                         </h4>
                         <div className="text-[10px] font-mono text-slate-400 truncate">{usr.email}</div>
                       </div>
@@ -2141,7 +2259,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="border-b pb-4">
             <h2 className="text-lg font-bold text-slate-800 flex items-center space-x-2">
               <Settings className="text-amber-500 w-5 h-5" />
-              <span>{currentLang === 'zh' ? '考核学时换算积分规则设定' : 'CPD Calculation Matrix Scale Settings'}</span>
+              <span>{currentLang === 'zh' ? '积分与标准制定' : 'Points & Standards Settings'}</span>
             </h2>
             <p className="text-xs text-slate-400 mt-1">
               {currentLang === 'zh' ? '修改规则设定将即时引发全员已审核培训小时的重新换算！无需清理旧记录即可响应新制度。' : 'Altering constants here recalculates the global credentials schema ledger instantaneously.'}
@@ -2375,6 +2493,145 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {editingCategoryId 
                   ? (currentLang === 'zh' ? '💽 应用保存修改' : '💽 Apply Adjustments') 
                   : (currentLang === 'zh' ? '🚀 添加这个新类别' : '🚀 Publish Category')}
+              </button>
+            </div>
+          </form>
+        </div>
+
+        {/* AREA / SKILL MANAGEMENT FOR HR ADMINS */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm max-w-2xl mx-auto space-y-6 mt-6">
+          <div className="border-b pb-4 flex justify-between items-start gap-4">
+            <div>
+              <h2 className="text-lg font-bold text-slate-800 flex items-center space-x-2">
+                <Award className="text-indigo-500 w-5 h-5" />
+                <span>{currentLang === 'zh' ? 'Area / Skill 技能领域设置' : 'Area / Skill Settings'}</span>
+              </h2>
+              <p className="text-xs text-slate-400 mt-1 font-medium">
+                {currentLang === 'zh' ? '管理课程与职员培训记录可标记的技能领域，例如沟通、领导力、管理等。' : 'Manage skill areas used by training announcements and staff training records, such as communication, leadership, and management.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleResetSkillAreasToDefault}
+              className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold px-2 py-1 rounded-md border border-slate-200 transition cursor-pointer"
+            >
+              🔄 {currentLang === 'zh' ? '恢复默认' : 'Reset Defaults'}
+            </button>
+          </div>
+
+          <div className="space-y-3">
+            <span className="text-xs font-bold text-slate-600 uppercase tracking-wider block">
+              {currentLang === 'zh' ? '当前生效技能领域' : 'Current Skill Areas'}
+            </span>
+            <div className="border rounded-xl divide-y divide-slate-150 overflow-hidden bg-slate-50/50">
+              {skillAreas.map((area) => (
+                <div key={area.id} className="flex justify-between items-center p-3.5 hover:bg-slate-50 transition">
+                  <div className="space-y-0.5">
+                    <span className="font-mono text-[10px] bg-indigo-50 text-indigo-800 border border-indigo-100 px-1.5 py-0.2 rounded font-bold uppercase mr-2 tracking-wide">
+                      {area.id}
+                    </span>
+                    <span className="text-sm font-bold text-slate-800 font-sans">{area.nameZh}</span>
+                    <span className="text-slate-400 text-xs font-medium ml-2">/ {area.nameEn}</span>
+                  </div>
+                  <div className="flex items-center space-x-1.5">
+                    <button
+                      type="button"
+                      onClick={() => startEditSkillArea(area)}
+                      className="p-1 px-2 border text-xs font-bold bg-white text-blue-600 rounded-lg shadow-sm hover:bg-slate-50 transition cursor-pointer"
+                    >
+                      {currentLang === 'zh' ? '编辑' : 'Edit'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSkillArea(area.id)}
+                      className="p-1 px-2 border border-rose-200 text-xs font-bold bg-rose-50 text-rose-600 rounded-lg hover:bg-rose-100 transition cursor-pointer"
+                    >
+                      {currentLang === 'zh' ? '删除' : 'Delete'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <form onSubmit={handleSkillAreaCreateOrUpdate} className="bg-slate-50/50 border border-slate-200 p-4 rounded-2xl space-y-4">
+            <span className="text-xs font-extrabold text-slate-705 uppercase tracking-wider block border-b pb-1.5">
+              {editingSkillAreaId
+                ? (currentLang === 'zh' ? `✏️ 修改技能领域 - ${editingSkillAreaId}` : `✏️ Modify Skill Area - ${editingSkillAreaId}`)
+                : (currentLang === 'zh' ? '➕ 添加新的技能领域' : '➕ Add New Skill Area')}
+            </span>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-bold text-slate-600 opacity-80 uppercase tracking-wide">
+                  {currentLang === 'zh' ? '标识代码 (ID) *' : 'Unique key (ID) *'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  disabled={!!editingSkillAreaId}
+                  placeholder="e.g. coaching"
+                  value={newSkillAreaId}
+                  onChange={(e) => setNewSkillAreaId(e.target.value)}
+                  className="w-full bg-white border border-slate-200 text-slate-800 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-600 focus:outline-hidden font-mono"
+                />
+              </div>
+              <div className="space-y-1.5 font-sans">
+                <label className="block text-[11px] font-bold text-slate-600 opacity-80 uppercase tracking-wide">
+                  {currentLang === 'zh' ? '中文名称 *' : 'Chinese name *'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder={currentLang === 'zh' ? '例如：辅导技巧' : '例如：辅导技巧'}
+                  value={skillAreaNameZh}
+                  onChange={(e) => setSkillAreaNameZh(e.target.value)}
+                  className="w-full bg-white border border-slate-200 text-slate-800 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-600 focus:outline-hidden"
+                />
+              </div>
+              <div className="space-y-1.5 font-sans">
+                <label className="block text-[11px] font-bold text-slate-600 opacity-80 uppercase tracking-wide">
+                  {currentLang === 'zh' ? '英文名称 *' : 'English name *'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Coaching"
+                  value={skillAreaNameEn}
+                  onChange={(e) => setSkillAreaNameEn(e.target.value)}
+                  className="w-full bg-white border border-slate-200 text-slate-800 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-600 focus:outline-hidden"
+                />
+              </div>
+            </div>
+
+            {skillAreaError && (
+              <div className="bg-rose-50 border border-rose-250 text-rose-700 text-[11px] px-3 py-2 rounded-xl font-medium">
+                {skillAreaError}
+              </div>
+            )}
+            {skillAreaSuccess && (
+              <div className="bg-emerald-55 border border-emerald-250 text-emerald-800 text-[11px] px-3 py-2 rounded-xl font-medium">
+                {skillAreaSuccess}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 text-xs pt-1 border-t border-slate-200/60">
+              {editingSkillAreaId && (
+                <button
+                  type="button"
+                  onClick={cancelEditSkillArea}
+                  className="px-4 py-2 border bg-white hover:bg-slate-100 text-slate-600 font-bold rounded-xl transition cursor-pointer"
+                >
+                  {currentLang === 'zh' ? '取消' : 'Cancel'}
+                </button>
+              )}
+              <button
+                type="submit"
+                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-extrabold rounded-xl transition cursor-pointer shadow-sm"
+              >
+                {editingSkillAreaId
+                  ? (currentLang === 'zh' ? '💽 保存技能领域' : '💽 Save Skill Area')
+                  : (currentLang === 'zh' ? '🚀 添加技能领域' : '🚀 Publish Skill Area')}
               </button>
             </div>
           </form>
@@ -2726,7 +2983,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       {currentLang === 'zh' ? '表格列格式规范 / CSV Columns:' : 'Columns format spec (order is strictly kept):'}
                     </span>
                     <code className="block bg-slate-100 text-[10px] p-2 rounded-lg border font-mono">
-                      English Name, Chinese Name, Email, Password, Department, Target Points
+                      Staff No. (required), English Name, Chinese Name, Email, Password, Department, Target Points
                     </code>
                   </div>
                   <div className="text-right">
@@ -2785,8 +3042,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onChange={(e) => parseBulkImportText(e.target.value)}
                     placeholder={
                       currentLang === 'zh'
-                        ? "Wong Ken Ming\t黄建明\tkmwong@dongzong.my\tstaff123\tInformation Technology Department (资讯处)\t10\nTan Mei Ling\t陈美玲\tmltan@dongzong.my\tstaff456\tInformation Technology Department (资讯处)\t12"
-                        : "English Name, Chinese Name, Email, Password, Department, Target"
+                        ? "000431\tWong Ken Ming\t黄建明\tkmwong@dongzong.my\tstaff123\tInformation Technology Department (资讯处)\t10\n000432\tTan Mei Ling\t陈美玲\tmltan@dongzong.my\tstaff456\tInformation Technology Department (资讯处)\t12"
+                        : '000431,"Wong Ken Ming","Chinese Name",kmwong@dongzong.my,staff123,"Information Technology Department",10'
                     }
                     className="w-full bg-slate-50 text-slate-805 border border-slate-200 rounded-2xl px-3 py-2 text-xs focus:bg-white focus:ring-2 focus:ring-blue-600 focus:outline-hidden font-mono"
                   />
@@ -2824,7 +3081,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <div key={idx} className={`p-2.5 flex justify-between items-center gap-2 ${isConflict ? 'bg-amber-50/40' : 'hover:bg-slate-50'}`}>
                             <div>
                               <div className="font-extrabold text-slate-850 flex items-center gap-1.5 flex-wrap">
-                                <span>{item.chineseName || 'N/A'} ({item.name || 'N/A'})</span>
+                                <span>{getUserDisplayName(item, currentLang) || 'N/A'}</span>
                                 {item.staffNo && (
                                   <span className="font-mono bg-blue-50 text-blue-700 text-[9px] px-1 py-0.2 rounded border border-blue-155">
                                     {item.staffNo}
@@ -2876,7 +3133,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="border-b pb-4 flex justify-between items-center">
                 <div>
                   <h2 className="text-lg font-bold text-slate-800">
-                    {currentLang === 'zh' ? '董总已绑定人员花名册' : 'Authorized Registry'}
+                    {currentLang === 'zh' ? '董总已人员名册' : 'Authorized Registry'}
                   </h2>
                   <p className="text-xs text-slate-400">
                     {currentLang === 'zh' ? '包含系统所有在册的管理员(HR)与普通教职员(Staff)账号。包含编辑与销户操作。' : 'Comprehensive ledger of all registered personnel. Includes edit and delete tools.'}
@@ -2907,7 +3164,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <tr key={profile.id} className={`hover:bg-slate-50/50 transition duration-100 ${editingStaffId === profile.id ? 'bg-amber-50 pb-2' : ''}`}>
                           <td className="py-3 px-2">
                             <div className="font-extrabold text-slate-800 flex items-center gap-1.5 flex-wrap">
-                              <span>{profile.chineseName} ({profile.name})</span>
+                              <span>{getUserDisplayName(profile, currentLang)}</span>
                               {profile.staffNo && (
                                 <span className="font-mono bg-blue-50 text-blue-700 text-[9px] px-1.5 py-0.2 rounded border border-blue-150 font-bold">
                                   {profile.staffNo}
@@ -2983,8 +3240,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <div className="flex justify-between items-start gap-2">
                         <div className="space-y-0.5">
                           <h4 className="font-extrabold text-slate-800 text-sm flex items-center gap-1.5">
-                            <span>{profile.chineseName}</span>
-                            <span className="text-xs text-slate-400 font-normal">({profile.name})</span>
+                            <span>{getUserDisplayName(profile, currentLang)}</span>
                           </h4>
                           <span className={`inline-block px-2 py-0.5 rounded-md font-extrabold text-[9px] ${
                             profile.role === 'hr_admin' ? 'bg-amber-50 text-amber-900 border border-amber-200' : profile.role === 'hr_agent' ? 'bg-indigo-50 text-indigo-900 border border-indigo-200' : 'bg-blue-50 text-blue-800 border border-blue-150'
@@ -3331,6 +3587,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </select>
                 </div>
 
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-600 uppercase tracking-wide">
+                    {currentLang === 'zh' ? 'Area / Skill 技能领域 *' : 'Area / Skill *'}
+                  </label>
+                  <select
+                    value={entrySkillArea}
+                    onChange={(e) => setEntrySkillArea(e.target.value)}
+                    className="w-full bg-slate-50 text-slate-800 border border-slate-200 rounded-xl px-4 py-3 text-sm focus:bg-white focus:ring-2 focus:ring-blue-600 focus:outline-hidden"
+                  >
+                    {skillAreas.map(area => (
+                      <option key={area.id} value={area.id}>
+                        {currentLang === 'zh' ? `${area.nameZh} (${area.nameEn})` : area.nameEn}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div className="space-y-1.5 grayscale-0">
                   <label className="block text-xs font-bold text-slate-600 uppercase tracking-wide">
                     {currentLang === 'zh' ? '授课/培训开始日期 *' : 'Training Event Start Date *'}
@@ -3528,6 +3801,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </button>
             </div>
 
+            <div className="flex items-end gap-2">
+              <div className="space-y-1 flex-1">
+                <label className="block text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                  {currentLang === 'zh' ? '职员排序' : 'Sort Staff By'}
+                </label>
+                <select
+                  value={recipientSortField}
+                  onChange={(e) => setRecipientSortField(e.target.value as 'staffNo' | 'name' | 'department')}
+                  className="w-full bg-slate-50 text-slate-700 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold focus:ring-2 focus:ring-blue-600 focus:outline-hidden"
+                >
+                  <option value="staffNo">{currentLang === 'zh' ? '职员编号' : 'Staff No.'}</option>
+                  <option value="name">{currentLang === 'zh' ? '职员姓名' : 'Staff Name'}</option>
+                  <option value="department">{currentLang === 'zh' ? '所属部门' : 'Department'}</option>
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRecipientSortOrder(recipientSortOrder === 'asc' ? 'desc' : 'asc')}
+                className="h-[34px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-bold flex items-center gap-1 transition"
+                title={recipientSortOrder === 'asc'
+                  ? (currentLang === 'zh' ? '目前为升序，点击切换为降序' : 'Ascending; click for descending')
+                  : (currentLang === 'zh' ? '目前为降序，点击切换为升序' : 'Descending; click for ascending')}
+              >
+                {recipientSortOrder === 'asc'
+                  ? <ChevronUp className="w-3.5 h-3.5" />
+                  : <ChevronDown className="w-3.5 h-3.5" />}
+                <span>{recipientSortOrder === 'asc'
+                  ? (currentLang === 'zh' ? '升序' : 'ASC')
+                  : (currentLang === 'zh' ? '降序' : 'DESC')}</span>
+              </button>
+            </div>
+
             {/* MODE CONTENT: SINGLE SELECT */}
             {entryMode === 'individual' && (
               <div className="space-y-4 flex-1">
@@ -3543,9 +3848,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <option value="">
                       {currentLang === 'zh' ? '-- 请挑选获发学时的职员 --' : '-- Choose Recipient Staff --'}
                     </option>
-                    {staffUsers.map((u) => (
+                    {sortedRecipientStaff.map((u) => (
                       <option key={u.id || u.email} value={u.id || u.email}>
-                        {u.chineseName} ({u.name}) - {u.department.split(' ')[0]} - {u.email}
+                        {u.staffNo || (currentLang === 'zh' ? '无职员编号' : 'No Staff No.')} - {getUserDisplayName(u, currentLang)} - {u.department?.split(' ')[0] || 'N/A'} - {u.email}
                       </option>
                     ))}
                   </select>
@@ -3585,7 +3890,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       {currentLang === 'zh' ? '暂无在册教职员。' : 'No employees cataloged.'}
                     </div>
                   ) : (
-                    staffUsers.map((u) => {
+                    sortedRecipientStaff.map((u) => {
                       const uid = u.id || u.email;
                       return (
                         <label
@@ -3604,12 +3909,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             }}
                             className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-4.5 h-4.5 cursor-pointer"
                           />
-                          <div className="font-sans leading-tight">
-                            <div className="text-xs font-extrabold text-slate-800">
-                              {u.chineseName} ({u.name})
+                          <div className="font-sans leading-tight min-w-0 flex-1">
+                            <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5 flex-wrap">
+                              <span>{getUserDisplayName(u, currentLang)}</span>
+                              <span className={`font-mono text-[9px] px-1.5 py-0.5 rounded border ${
+                                u.staffNo
+                                  ? 'bg-blue-50 text-blue-700 border-blue-150'
+                                  : 'bg-slate-100 text-slate-400 border-slate-200'
+                              }`}>
+                                {currentLang === 'zh' ? '职员号' : 'No.'}: {u.staffNo || 'N/A'}
+                              </span>
                             </div>
-                            <div className="text-[10px] text-slate-450 truncate max-w-[190px]" title={u.department}>
-                              {u.department.split(' ')[0]} • {u.email}
+                            <div className="text-[10px] text-slate-450 truncate" title={u.department}>
+                              {u.department?.split(' ')[0] || 'N/A'} • {u.email}
                             </div>
                           </div>
                         </label>
@@ -3621,27 +3933,271 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )}
           </div>
         </div>
-      )}
+        )}
 
-      {/* VIEW: AUDIT LOGS HISTORY */}
-      {adminTab === 'audit' && (
+        {/* VIEW: EVALUATION TEMPLATE SETTINGS */}
+        {adminTab === 'evaluation-settings' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-5 bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-4">
+              <div className="border-b pb-4">
+                <h2 className="text-lg font-bold text-slate-800">
+                  {currentLang === 'zh' ? '培训评价模板设置' : 'Evaluation Template Settings'}
+                </h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  {currentLang === 'zh' ? '设定课程完成后要推送给职员填写的评价问卷。' : 'Create feedback templates to send after a course is completed.'}
+                </p>
+              </div>
+
+              <form onSubmit={saveEvaluationTemplate} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-600 uppercase">
+                    {currentLang === 'zh' ? '模板名称' : 'Template Title'}
+                  </label>
+                  <input
+                    type="text"
+                    value={evaluationTemplateTitle}
+                    onChange={(e) => setEvaluationTemplateTitle(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-hidden"
+                    placeholder={currentLang === 'zh' ? '例如：标准课程评价表' : 'e.g. Standard Course Evaluation'}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-600 uppercase">
+                    {currentLang === 'zh' ? '说明' : 'Description'}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={evaluationTemplateDesc}
+                    onChange={(e) => setEvaluationTemplateDesc(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-hidden"
+                  />
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_120px] gap-2">
+                    <input
+                      type="text"
+                      value={evaluationQuestionDraft}
+                      onChange={(e) => setEvaluationQuestionDraft(e.target.value)}
+                      className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-blue-600 focus:outline-hidden"
+                      placeholder={currentLang === 'zh' ? '输入评价问题' : 'Enter evaluation question'}
+                    />
+                    <select
+                      value={evaluationQuestionType}
+                      onChange={(e) => setEvaluationQuestionType(e.target.value as 'rating' | 'text')}
+                      className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs"
+                    >
+                      <option value="rating">{currentLang === 'zh' ? '评分 1-5' : 'Rating 1-5'}</option>
+                      <option value="text">{currentLang === 'zh' ? '文字反馈' : 'Text'}</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={addEvaluationQuestionToDraft}
+                    className="w-full bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl py-2 text-xs font-bold"
+                  >
+                    {currentLang === 'zh' ? '添加问题' : 'Add Question'}
+                  </button>
+
+                  <div className="space-y-2">
+                    {evaluationDraftQuestions.map((question, index) => (
+                      <div key={question.id} className="bg-white border border-slate-200 rounded-xl p-2 text-xs flex justify-between gap-2">
+                        <span><strong>{index + 1}.</strong> {question.prompt} <em className="text-slate-400">({question.type})</em></span>
+                        <button
+                          type="button"
+                          onClick={() => setEvaluationDraftQuestions(evaluationDraftQuestions.filter(item => item.id !== question.id))}
+                          className="text-rose-600 font-bold"
+                        >
+                          {currentLang === 'zh' ? '删除' : 'Remove'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex gap-2">
+                  {editingEvaluationTemplateId && (
+                    <button
+                      type="button"
+                      onClick={resetEvaluationTemplateForm}
+                      className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl py-3 text-xs font-bold"
+                    >
+                      {currentLang === 'zh' ? '取消编辑' : 'Cancel'}
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    className="flex-1 bg-blue-600 hover:bg-blue-700 text-white rounded-xl py-3 text-xs font-bold"
+                  >
+                    {editingEvaluationTemplateId ? (currentLang === 'zh' ? '保存模板' : 'Save Template') : (currentLang === 'zh' ? '新增模板' : 'Create Template')}
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            <div className="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-4">
+              <h3 className="text-sm font-extrabold text-slate-800">
+                {currentLang === 'zh' ? '现有评价模板' : 'Current Evaluation Templates'}
+              </h3>
+              <div className="space-y-3">
+                {evaluationTemplates.map((template) => (
+                  <div key={template.id} className="border border-slate-200 rounded-2xl p-4 bg-slate-50/40">
+                    <div className="flex justify-between gap-3">
+                      <div>
+                        <div className="font-extrabold text-slate-800">{template.title}</div>
+                        <div className="text-xs text-slate-400">{template.description || (currentLang === 'zh' ? '无说明' : 'No description')}</div>
+                        <div className="text-[10px] text-slate-500 mt-1">{template.questions.length} {currentLang === 'zh' ? '题' : 'questions'}</div>
+                      </div>
+                      <div className="flex gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => startEditEvaluationTemplate(template)}
+                          className="bg-white border border-slate-200 text-blue-700 px-3 py-1.5 rounded-lg text-xs font-bold"
+                        >
+                          {currentLang === 'zh' ? '编辑' : 'Edit'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteEvaluationTemplate(template.id)}
+                          className="bg-rose-50 border border-rose-200 text-rose-700 px-3 py-1.5 rounded-lg text-xs font-bold"
+                        >
+                          {currentLang === 'zh' ? '删除' : 'Delete'}
+                        </button>
+                      </div>
+                    </div>
+                    <ol className="mt-3 space-y-1 text-xs text-slate-600 list-decimal list-inside">
+                      {template.questions.map((question) => (
+                        <li key={question.id}>{question.prompt} <span className="text-slate-400">({question.type})</span></li>
+                      ))}
+                    </ol>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* VIEW: AUDIT LOGS HISTORY */}
+        {adminTab === 'audit' && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
-          <div className="border-b pb-4">
-            <h2 className="text-lg font-bold text-slate-800 leading-tight">
-              {currentLang === 'zh' ? '人事处学时核实日志簿' : 'Audit Logs & Review Records History'}
-            </h2>
-            <p className="text-xs text-slate-400">
-              {currentLang === 'zh' ? '记录系统进行的所有审核、退回更正及管理操作，符合董中内部ISO and审计追溯程序。' : 'Meets Dong Zong internal audits and ISO control tracing requirements.'}
-            </p>
+          <div className="border-b pb-4 flex flex-col md:flex-row md:items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-slate-800 leading-tight">
+                {currentLang === 'zh' ? '系统核实与活动日志簿' : 'System Verification & Activity History'}
+              </h2>
+              <p className="text-xs text-slate-400">
+                {currentLang === 'zh' ? '记录 HR Admin、HR Agent 与 Staff 的审核、申报、课程、评价及管理操作，符合内部审计追溯程序。' : 'Tracks HR Admin, HR Agent, and Staff review, submission, course, evaluation, and management activity for audit tracing.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 self-start">
+              <button
+                onClick={handleExportAuditLogs}
+                disabled={filteredAuditLogs.length === 0}
+                className="bg-amber-500 hover:bg-amber-400 disabled:bg-slate-200 disabled:text-slate-400 text-slate-900 border border-amber-400 disabled:border-slate-200 text-xs font-bold px-4 py-2.5 rounded-xl transition shadow-xs flex items-center space-x-1.5"
+              >
+                <Download className="w-4 h-4" />
+                <span>{currentLang === 'zh' ? '导出日志 CSV' : 'Export Logbook CSV'}</span>
+              </button>
+              {currentUser.role === 'hr_admin' && (
+                <button
+                  onClick={handleExportSystemBackup}
+                  className="bg-slate-900 hover:bg-slate-800 text-white border border-slate-900 text-xs font-bold px-4 py-2.5 rounded-xl transition shadow-xs flex items-center space-x-1.5"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>{currentLang === 'zh' ? '导出系统备份 JSON' : 'Export System Backup JSON'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 bg-slate-50 border border-slate-200 rounded-2xl p-4">
+            <div>
+              <label className="block text-[10px] font-black text-slate-400 uppercase mb-1">{currentLang === 'zh' ? '开始日期' : 'Date From'}</label>
+              <input
+                type="date"
+                value={auditDateFrom}
+                onChange={(event) => setAuditDateFrom(event.target.value)}
+                className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-black text-slate-400 uppercase mb-1">{currentLang === 'zh' ? '结束日期' : 'Date To'}</label>
+              <input
+                type="date"
+                value={auditDateTo}
+                onChange={(event) => setAuditDateTo(event.target.value)}
+                className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-black text-slate-400 uppercase mb-1">{currentLang === 'zh' ? '账号角色' : 'Actor Role'}</label>
+              <select
+                value={auditActorRoleFilter}
+                onChange={(event) => setAuditActorRoleFilter(event.target.value as typeof auditActorRoleFilter)}
+                className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700"
+              >
+                <option value="all">{currentLang === 'zh' ? '全部角色' : 'All Roles'}</option>
+                <option value="hr_admin">HR Admin</option>
+                <option value="hr_agent">HR Agent</option>
+                <option value="staff">Staff</option>
+                <option value="system">System</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[10px] font-black text-slate-400 uppercase mb-1">{currentLang === 'zh' ? '活动类型' : 'Action Type'}</label>
+              <select
+                value={auditActionFilter}
+                onChange={(event) => setAuditActionFilter(event.target.value)}
+                className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700"
+              >
+                <option value="all">{currentLang === 'zh' ? '全部活动' : 'All Actions'}</option>
+                {auditActionOptions.map((action) => (
+                  <option key={action} value={action}>{action}</option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuditDateFrom('');
+                  setAuditDateTo('');
+                  setAuditActorRoleFilter('all');
+                  setAuditActionFilter('all');
+                }}
+                className="w-full bg-white hover:bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 text-xs font-black text-slate-600"
+              >
+                {currentLang === 'zh' ? '重设筛选' : 'Reset Filters'}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-blue-50 border border-blue-100 rounded-2xl p-3">
+              <div className="text-[10px] font-black text-blue-500 uppercase">{currentLang === 'zh' ? '筛选后日志' : 'Filtered Logs'}</div>
+              <div className="text-xl font-black text-blue-800">{filteredAuditLogs.length}</div>
+            </div>
+            <div className="bg-indigo-50 border border-indigo-100 rounded-2xl p-3">
+              <div className="text-[10px] font-black text-indigo-500 uppercase">HR</div>
+              <div className="text-xl font-black text-indigo-800">{hrActionCount}</div>
+            </div>
+            <div className="bg-emerald-50 border border-emerald-100 rounded-2xl p-3">
+              <div className="text-[10px] font-black text-emerald-600 uppercase">{currentLang === 'zh' ? '职员活动' : 'Staff Activity'}</div>
+              <div className="text-xl font-black text-emerald-800">{staffActionCount}</div>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3">
+              <div className="text-[10px] font-black text-slate-400 uppercase">{currentLang === 'zh' ? '全部日志' : 'All Logs'}</div>
+              <div className="text-xl font-black text-slate-800">{auditLogs.length}</div>
+            </div>
           </div>
 
           <div className="space-y-3.5 max-h-[500px] overflow-y-auto pr-1">
-            {auditLogs.length === 0 ? (
+            {filteredAuditLogs.length === 0 ? (
               <div className="text-center py-16 text-slate-400">
                 {currentLang === 'zh' ? '暂无任何核实操作历史日志。' : 'No compliance audit logs matching standard histories.'}
               </div>
             ) : (
-              auditLogs.map((log) => (
+              filteredAuditLogs.map((log) => (
                 <div key={log.id} className="p-4 bg-slate-50 border border-slate-100/80 rounded-2xl text-xs space-y-1">
                   <div className="flex justify-between items-center pb-2 border-b border-dashed mb-1.5 text-slate-500 font-mono">
                     <span>{currentLang === 'zh' ? '核实单号：' : 'REF ID: '}{log.id}</span>
@@ -3649,17 +4205,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 font-medium">
-                    <span className="font-bold text-slate-700">{log.actorName} (HR)</span>
+                    <span className="font-bold text-slate-700">
+                      {log.actorName}
+                      <span className="ml-1 text-[10px] text-slate-400 uppercase">
+                        ({getRoleLabel(log.actorRole)})
+                      </span>
+                    </span>
                     <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                      log.action === 'Verify' ? 'bg-emerald-100 text-emerald-800' : log.action === 'Reject' ? 'bg-rose-100 text-rose-800' : 'bg-sky-100 text-sky-800'
+                      log.action === 'Verify' || log.action === 'Submit Evaluation' ? 'bg-emerald-100 text-emerald-800' : log.action === 'Reject' || log.action === 'Delete Record' ? 'bg-rose-100 text-rose-800' : log.actorRole === 'staff' ? 'bg-blue-100 text-blue-800' : 'bg-sky-100 text-sky-800'
                     }`}>
                       {log.action.toUpperCase()}
                     </span>
-                    <span className="text-slate-500">{currentLang === 'zh' ? '职员：' : 'for staff: '} <span className="text-slate-700 font-bold">{log.staffName}</span></span>
+                    <span className="text-slate-500">
+                      {currentLang === 'zh' ? '对象：' : 'target: '}
+                      <span className="text-slate-700 font-bold">
+                        {(() => {
+                          const record = records.find((item) => item.id === log.recordId);
+                          return record ? displayRecordStaffName(record) : log.staffName;
+                        })()}
+                      </span>
+                    </span>
+                    {log.actorEmail && (
+                      <span className="text-[10px] text-slate-400 font-mono">{log.actorEmail}</span>
+                    )}
                   </div>
 
                   <p className="font-semibold text-slate-800 bg-white border p-2.5 rounded-lg border-slate-100 mt-1">
-                    {currentLang === 'zh' ? '申报项目: ' : 'Training program: '} {log.recordTitle}
+                    {currentLang === 'zh' ? '项目 / 活动: ' : 'Item / Activity: '} {log.recordTitle}
                   </p>
 
                   {log.remarks && (
@@ -3677,7 +4249,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* HR VERIFICATION AUDIT WORKFLOW MODAL */}
       {reviewingRecord && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full overflow-hidden shadow-2xl">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-3xl w-full max-h-[92vh] overflow-hidden shadow-2xl flex flex-col">
             <div className="bg-amber-500 text-slate-950 px-5 py-4 flex justify-between items-center font-bold">
               <span>{currentLang === 'zh' ? '人事处培训证明核实审查' : 'HR Verification Portal'}</span>
               <button 
@@ -3689,9 +4261,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </button>
             </div>
 
-            <div className="p-6 space-y-4 text-sm text-slate-800 font-sans text-left">
+            <div className="p-6 space-y-4 text-sm text-slate-800 font-sans text-left overflow-y-auto">
               <div className="bg-slate-50 p-4 rounded-xl space-y-2 border border-slate-150 text-xs text-slate-700">
-                <p><strong>{currentLang === 'zh' ? '申报职员：' : 'Staff Applicant: '}</strong> {reviewingRecord.staffName} ({reviewingRecord.department})</p>
+                <p><strong>{currentLang === 'zh' ? '申报职员：' : 'Staff Applicant: '}</strong> {displayRecordStaffName(reviewingRecord)} ({reviewingRecord.department})</p>
                 <p><strong>{currentLang === 'zh' ? '项目标题：' : 'Title: '}</strong> {reviewingRecord.title}</p>
                 <p><strong>{currentLang === 'zh' ? '主办机构：' : 'Organizer: '}</strong> {reviewingRecord.organiser}</p>
                 <p><strong>{currentLang === 'zh' ? '参训开展日期：' : 'Training Period: '}</strong> {reviewingRecord.date}{reviewingRecord.endDate ? ` ${currentLang === 'zh' ? '至' : 'to'} ${reviewingRecord.endDate}` : ''}</p>
@@ -3704,26 +4276,61 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <p><strong>{currentLang === 'zh' ? '申报时数：' : 'Stated Hours: '}</strong> {reviewingRecord.duration} {currentLang === 'zh' ? '学时' : 'hrs'}</p>
               </div>
 
-              {/* Dynamic Attachment Access block */}
-              {reviewingRecord.fileName && (
-                <div className="bg-white rounded-xl border border-slate-200 p-3 flex items-center justify-between">
-                  <div className="flex items-center space-x-2.5 truncate max-w-[280px]">
-                    <Paperclip className="w-4 h-4 text-blue-600 shrink-0" />
-                    <span className="text-xs text-slate-700 font-bold truncate">{reviewingRecord.fileName}</span>
+              <div className="rounded-xl border border-slate-200 bg-white p-4">
+                <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+                  {currentLang === 'zh' ? '培训详细内容概要' : 'Detailed Training Summary'}
+                </p>
+                <p className="whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs leading-6 text-slate-700">
+                  {reviewingRecord.description?.trim() ||
+                    (currentLang === 'zh'
+                      ? '该申报记录没有填写培训详细内容概要。'
+                      : 'No detailed training summary was provided for this submission.')}
+                </p>
+              </div>
+
+              {(() => {
+                const attachmentUrl = reviewingRecord.storageUrl || reviewingRecord.fileData || reviewingRecord.driveFileUrl;
+                if (!attachmentUrl) {
+                  return (
+                    <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-400">
+                      {currentLang === 'zh' ? '没有提交培训证明附件。' : 'No training proof attachment was submitted.'}
+                    </div>
+                  );
+                }
+                return (
+                  <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Paperclip className="w-4 h-4 text-blue-600 shrink-0" />
+                        <span className="text-xs text-slate-700 font-bold truncate">{reviewingRecord.fileName || 'attachment'}</span>
+                      </div>
+                      <a
+                        href={attachmentUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[11px] font-bold text-blue-700 hover:underline shrink-0"
+                      >
+                        {currentLang === 'zh' ? '打开 / 下载' : 'Open / Download'}
+                      </a>
+                    </div>
+                    <div className="h-[360px] rounded-lg border border-slate-100 bg-slate-50 overflow-hidden flex items-center justify-center">
+                      {(reviewingRecord.fileName || '').toLowerCase().endsWith('.pdf') ? (
+                        <iframe
+                          src={attachmentUrl}
+                          title={reviewingRecord.fileName || 'Attachment preview'}
+                          className="w-full h-full border-0"
+                        />
+                      ) : (
+                        <img
+                          src={attachmentUrl}
+                          alt="Training proof attachment"
+                          className="max-w-full max-h-full object-contain"
+                        />
+                      )}
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreviewAttachmentRecord(reviewingRecord);
-                      setZoomMultiplier(1.0);
-                    }}
-                    className="px-2.5 py-1 text-[11px] font-sans font-bold bg-blue-50 hover:bg-blue-105 text-blue-700 hover:text-blue-800 border border-blue-200 rounded-lg shadow-xs transition cursor-pointer flex items-center gap-1"
-                  >
-                    <Search className="w-3 h-3" />
-                    <span>{currentLang === 'zh' ? '查看大图' : 'View Attach'}</span>
-                  </button>
-                </div>
-              )}
+                );
+              })()}
 
               {/* Inputs */}
               <div className="space-y-4 pt-1">
@@ -3741,11 +4348,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-slate-700 block">{currentLang === 'zh' ? '评估及核准意见备注' : 'Audit Opinions / Remarks'}</label>
+                  <p className="text-[10px] text-rose-500 font-bold">
+                    {currentLang === 'zh' ? '驳回职员申报时必须填写原因。' : 'Required when rejecting a staff submission.'}
+                  </p>
                   <textarea
                     rows={3}
                     value={reviewRemarks}
                     onChange={(e) => setReviewRemarks(e.target.value)}
-                    placeholder={currentLang === 'zh' ? '在此处键入核准学时或退回申报的意见...' : 'Type feedback remarks here...'}
+                    placeholder={currentLang === 'zh' ? '请填写核准意见；如驳回，必须说明退回原因。' : 'Type approval remarks; if rejecting, enter the return reason.'}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs focus:bg-white resize-none"
                   />
                 </div>
@@ -3755,428 +4365,81 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="grid grid-cols-2 gap-3 pt-3 border-t">
                 <button
                   type="button"
-                  disabled={isAdminSyncingToDrive}
                   onClick={() => handleReviewSubmission('Rejected')}
-                  className={`bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-700 font-bold py-2.5 rounded-xl text-xs transition active:scale-95 cursor-pointer text-center ${
-                    isAdminSyncingToDrive ? 'opacity-50 cursor-not-allowed' : ''
-                  }`}
+                  className="bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-700 font-bold py-2.5 rounded-xl text-xs transition active:scale-95 cursor-pointer text-center"
                 >
                   ❌ {currentLang === 'zh' ? '驳回退回修改' : 'Reject / Correct'}
                 </button>
                 <button
                   type="button"
-                  disabled={isAdminSyncingToDrive}
                   onClick={() => handleReviewSubmission('Verified')}
-                  className={`bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-xs transition active:scale-95 cursor-pointer flex items-center justify-center space-x-1.5 text-center shadow-md font-sans ${
-                    isAdminSyncingToDrive ? 'opacity-70 cursor-not-allowed' : ''
-                  }`}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-xs transition active:scale-95 cursor-pointer flex items-center justify-center space-x-1.5 text-center shadow-md font-sans"
                 >
-                  {isAdminSyncingToDrive ? (
-                    <>
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>{currentLang === 'zh' ? '同步云盘并审核中...' : 'Uploading & Verifying...'}</span>
-                    </>
-                  ) : (
-                    <span>✓ {currentLang === 'zh' ? '核准并通过' : 'Verify & Approve'}</span>
-                  )}
+                  <span>✓ {currentLang === 'zh' ? '核准并通过' : 'Verify & Approve'}</span>
                 </button>
               </div>
-            </div>
-          </div>
-        </div>
-      )}      {previewAttachmentRecord && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4 z-55 animate-fade-in text-left">
-          <div className="bg-white border border-slate-200 rounded-3xl max-w-3xl w-full h-[85vh] flex flex-col overflow-hidden shadow-2xl font-sans text-slate-800">
-            {/* Header */}
-            <div className="bg-slate-50 px-6 py-4 border-b border-slate-200 flex justify-between items-center">
-              <div className="flex items-center space-x-3">
-                <span className="p-2 bg-blue-50 rounded-xl text-blue-600 border border-blue-105">
-                  <Paperclip className="w-5 h-5" />
-                </span>
-                <div>
-                  <h3 className="text-sm font-bold tracking-wide text-slate-800 flex items-center gap-1.5">
-                    <span>{currentLang === 'zh' ? '培训申报附件查阅' : 'Training Attachment Preview'}</span>
-                  </h3>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    {currentLang === 'zh' ? '查看职员上传的培训资格结业证明原件。' : 'Review original candidate-uploaded completion proofs and syllabus reference files.'}
-                  </p>
-                </div>
-              </div>
-              <button 
-                type="button"
-                onClick={() => {
-                  setPreviewAttachmentRecord(null);
-                  setIntegrityVerified(null);
-                }} 
-                className="p-2 hover:bg-slate-100 text-slate-500 hover:text-slate-800 rounded-xl border border-slate-200 transition"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Main Workspace Body */}
-            <div className="flex-1 overflow-hidden bg-slate-900 p-6 flex flex-col items-center justify-between relative">
-              
-              {/* Micro Toolbar control bar */}
-              <div className="w-full bg-slate-800 border border-slate-705/50 rounded-2xl px-4 py-2 flex items-center justify-between mb-4 z-10 text-xs text-white">
-                <span className="text-slate-300 font-mono tracking-wider flex items-center gap-1 truncate max-w-[240px]">
-                  <span className="w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0"></span>
-                  <span className="truncate">{previewAttachmentRecord.fileName}</span>
-                  <span className="text-[10px] text-slate-400 shrink-0">({previewAttachmentRecord.fileSize || '320 KB'})</span>
-                </span>
-
-                <div className="flex items-center space-x-2 shrink-0">
-                  {/* View mode toggle tabs */}
-                  {(previewAttachmentRecord.fileData || previewAttachmentRecord.driveFileId) && (
-                    <div className="flex bg-slate-800 rounded-lg p-0.5 border border-slate-700 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setPreviewViewMode('original')}
-                        className={`px-2 py-1 text-[10px] font-bold rounded-md transition ${
-                          previewViewMode === 'original' 
-                            ? 'bg-amber-500 text-slate-950 font-black shadow-xs' 
-                            : 'text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {currentLang === 'zh' ? '原件图存' : 'Original Proof'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPreviewViewMode('digital')}
-                        className={`px-2 py-1 text-[10px] font-bold rounded-md transition ${
-                          previewViewMode === 'digital' 
-                            ? 'bg-amber-500 text-slate-950 font-black shadow-xs' 
-                            : 'text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {currentLang === 'zh' ? '数字签印' : 'Digital Stamp'}
-                      </button>
-                    </div>
-                  )}
-
-                  <span className="w-px h-4 bg-slate-800 mx-1 font-mono">|</span>
-
-                  {/* Zoom actions */}
-                  <button
-                    type="button"
-                    onClick={() => setZoomMultiplier(prev => Math.max(0.6, prev - 0.2))}
-                    className="p-1 px-2.5 bg-slate-700 hover:bg-slate-600 text-white rounded-lg border border-slate-600 transition cursor-pointer"
-                    title={currentLang === 'zh' ? '缩小' : 'Zoom Out'}
-                  >
-                    -
-                  </button>
-                  <span className="font-mono text-[11px] font-bold text-slate-300 select-none w-10 text-center">
-                    {Math.round(zoomMultiplier * 100)}%
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setZoomMultiplier(prev => Math.min(1.8, prev + 0.2))}
-                    className="p-1 px-2.5 bg-slate-700 hover:bg-slate-600 text-white rounded-lg border border-slate-600 transition cursor-pointer"
-                    title={currentLang === 'zh' ? '放大' : 'Zoom In'}
-                  >
-                    +
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setZoomMultiplier(1)}
-                    className="p-1 px-2 bg-slate-700 hover:bg-slate-600 text-[10px] text-slate-300 rounded-lg border border-slate-600 transition cursor-pointer"
-                  >
-                    {currentLang === 'zh' ? '重置' : 'Reset'}
-                  </button>
-
-                  <span className="w-px h-4 bg-slate-800 mx-1 font-mono">|</span>
-
-                  {/* OCR switch */}
-                  <button
-                    type="button"
-                    onClick={() => setShowOcrHighlights(!showOcrHighlights)}
-                    className={`text-[10px] px-2.5 py-1.5 font-bold rounded-lg border transition cursor-pointer ${
-                      showOcrHighlights 
-                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-400' 
-                        : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {currentLang === 'zh' ? '💡 标注' : '💡 Match'}
-                  </button>
-
-                  <span className="w-px h-4 bg-slate-800 mx-1 font-mono">|</span>
-
-                  {/* Download attachment action */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const url = drivePreviewUrl || previewAttachmentRecord.fileData;
-                      if (!url) {
-                        alert(currentLang === 'zh' ? '暂无可直接下载的源文件或云盘文件数据。' : 'No direct file data available for download.');
-                        return;
-                      }
-                      const link = document.createElement('a');
-                      link.href = url;
-                      link.download = previewAttachmentRecord.fileName || 'attachment';
-                      document.body.appendChild(link);
-                      link.click();
-                      document.body.removeChild(link);
-                    }}
-                    className="p-1 px-3 bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-bold rounded-lg border border-blue-500 transition flex items-center gap-1 cursor-pointer font-bold shadow-md"
-                    title={currentLang === 'zh' ? '下载证明附件' : 'Download Attachment Proof'}
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>{currentLang === 'zh' ? '下载附件' : 'Download'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* File Render Container */}
-              <div className="flex-1 w-full overflow-auto flex items-center justify-center p-4 relative bg-slate-950 rounded-3xl border border-slate-800">
-                <span className="absolute top-2 left-3 text-[9px] font-mono text-slate-700 select-none">GRID MODE // RESOLVER CANVAS</span>
-                
-                {(() => {
-                  if (previewViewMode === 'original' && (previewAttachmentRecord.fileData || previewAttachmentRecord.driveFileId)) {
-                    return (
-                      <div 
-                        className="bg-white border-2 border-slate-700/20 rounded-2xl p-5 shadow-2xl relative select-none flex items-center justify-center transition-transform duration-200"
-                        style={{ 
-                          width: '640px', 
-                          minHeight: '485px',
-                          transform: `scale(${zoomMultiplier})`,
-                          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)'
-                        }}
-                      >
-                        {previewAttachmentRecord.driveFileId ? (
-                          isLoadingDriveFile ? (
-                            <div className="flex flex-col items-center gap-2 p-4 text-center animate-pulse text-emerald-600">
-                              <RefreshCw className="w-5 h-5 animate-spin" />
-                              <span className="text-xs font-semibold">{currentLang === 'zh' ? '※ 正在自动连接董总归档存储盘提取原件...' : 'Decrypting original from Google Drive...'}</span>
-                            </div>
-                          ) : drivePreviewUrl ? (
-                            <img 
-                              src={drivePreviewUrl} 
-                              alt="Original uploaded credential document from Drive" 
-                              className="max-h-[445px] max-w-full object-contain rounded-lg"
-                              referrerPolicy="no-referrer"
-                            />
-                          ) : (
-                            <div className="flex flex-col items-center gap-2.5 p-4 text-center text-slate-500">
-                              <CloudOff className="w-7 h-7 text-slate-400" />
-                              <span className="text-xs font-semibold text-slate-600">
-                                {currentLang === 'zh' ? '未关联 Google 账户，无法解密在云盘中的图像。' : 'Google Drive Off. Link Google account to preview.'}
-                              </span>
-                              {connectGoogleDrive && (
-                                <button
-                                  type="button"
-                                  onClick={async (e) => {
-                                    e.stopPropagation();
-                                    try {
-                                      await connectGoogleDrive();
-                                    } catch (err: any) {
-                                      alert(err.message || 'Log in failed');
-                                    }
-                                  }}
-                                  className="px-3 py-1.5 bg-blue-600 font-bold hover:bg-blue-700 text-white text-[11px] rounded-lg shadow-sm transition"
-                                >
-                                  🔑 {currentLang === 'zh' ? '立即关联谷歌工作云盘' : 'Link Google Account'}
-                                </button>
-                              )}
-                            </div>
-                          )
-                        ) : (
-                          <img 
-                            src={previewAttachmentRecord.fileData} 
-                            alt="Original uploaded credential document" 
-                            className="max-h-[445px] max-w-full object-contain rounded-lg"
-                            referrerPolicy="no-referrer"
-                          />
-                        )}
-                        
-                        {showOcrHighlights && (
-                          <div className="absolute inset-0 pointer-events-none p-4 select-none z-10">
-                            <div className="absolute top-[35%] left-[10%] right-[10%] h-[32px] border border-dashed border-emerald-500 bg-emerald-500/10 rounded flex items-center justify-between px-2 text-left">
-                              <span className="bg-emerald-600 text-white text-[8px] px-1 py-0.5 font-bold uppercase rounded scale-90">OCR: {previewAttachmentRecord.staffName}</span>
-                              <span className="text-emerald-500 text-[8px] font-mono font-bold">MATCH 100%</span>
-                            </div>
-                            <div className="absolute top-[55%] left-[12%] right-[12%] h-[32px] border border-dashed border-blue-500 bg-blue-500/10 rounded flex items-center justify-between px-2 text-left">
-                              <span className="bg-blue-600 text-white text-[8px] px-1 py-0.5 font-bold uppercase rounded scale-90 truncate max-w-[150px]">OCR: "{previewAttachmentRecord.title}"</span>
-                              <span className="text-blue-500 text-[8px] font-mono font-bold">CONFIRMED</span>
-                            </div>
-                          </div>
-                        )}
-
-                        <span className="absolute bottom-2 right-3 font-mono text-[7px] text-slate-400">DZ CAPTURE INTEGRATOR // GUID: {previewAttachmentRecord.id.substring(0, 10)}</span>
-                      </div>
-                    );
-                  }
-                  
-                  const docAttr = getAttachmentType(previewAttachmentRecord.fileName, previewAttachmentRecord.title);
-                  return (
-                    <div 
-                      className={`bg-[#fcfbf7] border-4 border-double ${docAttr.colorTheme.border} rounded-2xl p-10 shadow-2xl relative select-none font-sans text-slate-900 transition-transform duration-200`}
-                      style={{ 
-                        width: '640px', 
-                        minHeight: '460px',
-                        transform: `scale(${zoomMultiplier})`,
-                        boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)'
-                      }}
-                    >
-                      {/* Inner frame line */}
-                      <div className="absolute inset-1.5 border border-slate-700/15 rounded-xl pointer-events-none"></div>
-                      <div className="absolute inset-2 border-2 border-slate-600/10 rounded-lg pointer-events-none"></div>
-
-                      {/* Left & Right classical column motifs */}
-                      <div className="absolute left-1.5 top-1/4 bottom-1/4 w-1 bg-slate-800/10"></div>
-                      <div className="absolute right-1.5 top-1/4 bottom-1/4 w-1 bg-slate-800/10"></div>
-
-                      {/* Repeated Background Watermark pattern in SVG or text */}
-                      <div className="absolute inset-4 overflow-hidden opacity-[0.02] select-none pointer-events-none flex flex-wrap gap-4 text-[10px] uppercase font-mono tracking-widest leading-relaxed text-slate-950 text-left">
-                        {Array.from({ length: 48 }).map((_, idx) => (
-                          <span key={idx} className="-rotate-12 transform inline-block">Dong Zong Proof</span>
-                        ))}
-                      </div>
-
-                      {/* Header Seal */}
-                      <div className="text-center relative">
-                        <div className={`text-[10px] font-black tracking-widest ${docAttr.colorTheme.text} uppercase flex items-center justify-center gap-1 font-serif`}>
-                          <span>⭐</span> {currentLang === 'zh' ? docAttr.headerZh : docAttr.headerEn} <span>⭐</span>
-                        </div>
-                        <h4 className="text-[18px] font-serif font-extrabold text-[#2d3748] tracking-wide mt-1.5">
-                          {currentLang === 'zh' ? docAttr.titleZh : docAttr.titleEn}
-                        </h4>
-                        <div className="h-[2px] w-28 bg-slate-500 opacity-20 mx-auto mt-2 relative">
-                          <div className="absolute -top-1.5 left-1/2 -ml-1.5 w-3 h-3 rotate-45 border border-slate-400 bg-[#fcfbf7]"></div>
-                        </div>
-                      </div>
-
-                      {/* Main content body inside certificate */}
-                      <div className="mt-5 text-center space-y-3 font-serif">
-                        <p className="text-[10px] text-slate-500 italic uppercase tracking-wider">
-                          {currentLang === 'zh' ? docAttr.descZh : docAttr.descEn}
-                        </p>
-                        
-                        {/* Name section with OCR outline */}
-                        <div className="relative inline-block px-4">
-                          <span className={`text-[15px] font-black font-sans text-slate-900 border-b-2 border-slate-800 pb-0.5 ${
-                            showOcrHighlights ? 'ring-2 ring-emerald-500 ring-offset-2 rounded px-2 bg-emerald-500/10' : ''
-                          }`}>
-                            {previewAttachmentRecord.staffName}
-                          </span>
-                          {showOcrHighlights && (
-                            <span className="absolute -top-4 -right-12 text-[8px] bg-emerald-600 text-white px-1.5 py-0.5 rounded-sm font-sans font-bold shadow-sm">
-                              OCR NAME
-                            </span>
-                          )}
-                        </div>
-
-                        <p className="text-[10px] text-slate-505 italic leading-snug">
-                          {currentLang === 'zh' ? '已验证属于真实之业务申报、教学档案及凭证材料：' : 'as registered and matched in archives matching details:'}
-                        </p>
-
-                        {/* Course item Section with OCR outline */}
-                        <div className="relative inline-block max-w-[360px] leading-tight">
-                          <span className={`text-[12px] font-sans font-extrabold ${docAttr.colorTheme.text} block ${
-                            showOcrHighlights ? 'ring-2 ring-blue-500 ring-offset-2 rounded px-2 bg-blue-500/10' : ''
-                          }`}>
-                            "{previewAttachmentRecord.title}"
-                          </span>
-                          {showOcrHighlights && (
-                            <span className="absolute -top-4 right-0 text-[8px] bg-blue-600 text-white px-1.5 py-0.5 rounded-sm font-sans font-bold shadow-sm">
-                              OCR ACTIVITY
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Organizer & Duration Footer in certificate */}
-                        <p className="text-[10px] text-slate-500 italic">
-                          {currentLang === 'zh' ? '主办单位 / 活动组织机构：' : 'Organized and conducted under the auspices of:'} <strong className="text-slate-800 font-sans not-italic font-bold">{previewAttachmentRecord.organiser}</strong>
-                        </p>
-
-                        <div className="grid grid-cols-2 gap-4 mt-7 pt-3 border-t border-slate-100 font-sans">
-                          <div className="text-left text-[9px] text-slate-500 space-y-1">
-                            <p>{currentLang === 'zh' ? '开始日期：' : 'Start date: '} 
-                              <span className={`font-mono text-xs font-bold text-slate-800 ${
-                                showOcrHighlights ? 'bg-cyan-100 border-b border-cyan-500 text-cyan-900 px-1 py-0.5 rounded' : ''
-                              }`}>
-                                {previewAttachmentRecord.date}
-                              </span>
-                            </p>
-                            {previewAttachmentRecord.endDate && (
-                              <p>{currentLang === 'zh' ? '结束日期：' : 'End date: '} 
-                                <span className="font-mono text-xs font-bold text-slate-800">
-                                  {previewAttachmentRecord.endDate}
-                                </span>
-                              </p>
-                            )}
-                            {previewAttachmentRecord.lecturer && (
-                              <p>{currentLang === 'zh' ? '主讲学者：' : 'Trainer / Speaker: '} 
-                                <span className="text-xs font-semibold text-slate-800 bg-sky-50 px-1 rounded">
-                                  {previewAttachmentRecord.lecturer}
-                                </span>
-                              </p>
-                            )}
-                            {previewAttachmentRecord.trainingTime && (
-                              <p>{currentLang === 'zh' ? '授课时段：' : 'Session Schedule: '} 
-                                <span className="font-mono text-[10px] text-slate-800">
-                                  {previewAttachmentRecord.trainingTime}
-                                </span>
-                              </p>
-                            )}
-                            <p>{currentLang === 'zh' ? '授课课时：' : 'Assigned Credit: '} 
-                              <span className={`font-mono text-xs font-black text-rose-800 ${
-                                showOcrHighlights ? 'bg-rose-100 border-b border-rose-500 text-rose-900 px-1 py-0.5 rounded' : ''
-                              }`}>
-                                {previewAttachmentRecord.duration} Hours
-                              </span>
-                            </p>
-                          </div>
-
-                          {/* Signature block with cursive hand text */}
-                          <div className="text-right space-y-1 relative pr-1 text-slate-900">
-                            <div className="font-mono text-[9px] font-bold text-slate-400">AUTHORIZED STAMP</div>
-                            <div className="text-stone-700 italic font-serif text-[13px] font-black tracking-wide leading-none py-1 transform -rotate-2 select-none">
-                              Wong Keng C.
-                            </div>
-                            <div className="text-[8px] text-slate-400 border-t border-slate-200 pt-1 leading-none">
-                              {currentLang === 'zh' ? docAttr.signByZh : docAttr.signByEn}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* RED SEAL EMBOSSED CIRCULAR STAMP */}
-                      <div className={`absolute right-6 bottom-5 w-[85px] h-[85px] rounded-full border-2 ${docAttr.colorTheme.stamp} border-dashed flex items-center justify-center rotate-12 bg-rose-500/[0.01] select-none pointer-events-none`}>
-                        <div className="absolute inset-1.5 border border-dashed border-red-400 rounded-full flex flex-col items-center justify-center leading-none text-center font-sans">
-                          <span className="text-[12px] leading-none">★</span>
-                          <span className="text-[7.5px] font-extrabold mt-1 tracking-wider">{currentLang === 'zh' ? docAttr.authorizedStampZh : docAttr.authorizedStampEn}</span>
-                          <span className="text-[6.3px] font-bold scale-90">{docAttr.sealText}</span>
-                        </div>
-                      </div>
-
-                      {/* Verification watermark label */}
-                      <div className="absolute left-8 bottom-3 font-mono text-[7.5px] text-slate-400 select-none">
-                        DZ SIGNATURE GUID: {previewAttachmentRecord.id.toUpperCase().substring(0, 16)}
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-
-              {/* Bottom instructions bar */}
-              <div className="w-full flex justify-between items-center text-[10px] text-slate-500 mt-2 font-mono">
-                <span>{currentLang === 'zh' ? '💡 提示：使用微小控制台进行比例缩放，并可勾选标注以对应 OCR 部分。' : '💡 Tip: Adjust zoom multiplier and toggle outlines to inspect matching contents.'}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPreviewAttachmentRecord(null);
-                    setIntegrityVerified(null);
-                  }}
-                  className="px-4 py-1.5 bg-slate-800 hover:bg-slate-705 text-slate-300 hover:text-white rounded-xl border border-slate-700 transition cursor-pointer font-bold duration-150"
-                >
-                  {currentLang === 'zh' ? '返回' : 'Back'}
-                </button>
-              </div>
-
             </div>
           </div>
         </div>
       )}
+      {previewAttachmentRecord && (() => {
+        const attachmentUrl = previewAttachmentRecord.storageUrl || previewAttachmentRecord.fileData || previewAttachmentRecord.driveFileUrl;
+        return (
+          <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4 z-55 animate-fade-in text-left">
+            <div className="bg-white border border-slate-200 rounded-3xl max-w-4xl w-full h-[88vh] flex flex-col overflow-hidden shadow-2xl font-sans text-slate-800">
+              <div className="bg-slate-50 px-6 py-4 border-b border-slate-200 flex justify-between items-center">
+                <div className="flex items-center gap-3 min-w-0">
+                  <Paperclip className="w-5 h-5 text-blue-600 shrink-0" />
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-slate-800">
+                      {currentLang === 'zh' ? '培训申报附件预览' : 'Training Attachment Preview'}
+                    </h3>
+                    <p className="text-[11px] text-slate-400 truncate">
+                      {previewAttachmentRecord.fileName || 'attachment'} ({previewAttachmentRecord.fileSize || 'unknown size'})
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewAttachmentRecord(null)}
+                  className="p-2 hover:bg-slate-100 text-slate-500 hover:text-slate-800 rounded-xl border border-slate-200 transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="px-6 py-3 bg-slate-900 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs text-white">
+                  <button type="button" onClick={() => setZoomMultiplier((value) => Math.max(0.6, value - 0.2))} className="px-3 py-1 rounded-lg bg-slate-700 hover:bg-slate-600">-</button>
+                  <span className="font-mono w-12 text-center">{Math.round(zoomMultiplier * 100)}%</span>
+                  <button type="button" onClick={() => setZoomMultiplier((value) => Math.min(1.8, value + 0.2))} className="px-3 py-1 rounded-lg bg-slate-700 hover:bg-slate-600">+</button>
+                  <button type="button" onClick={() => setZoomMultiplier(1)} className="px-3 py-1 rounded-lg bg-slate-700 hover:bg-slate-600">{currentLang === 'zh' ? '重置' : 'Reset'}</button>
+                </div>
+                {attachmentUrl && (
+                  <a href={attachmentUrl} target="_blank" rel="noopener noreferrer" className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg flex items-center gap-1">
+                    <Download className="w-3.5 h-3.5" />
+                    {currentLang === 'zh' ? '打开 / 下载' : 'Open / Download'}
+                  </a>
+                )}
+              </div>
+
+              <div className="flex-1 overflow-auto bg-slate-950 p-6 flex items-center justify-center">
+                {attachmentUrl ? (
+                  <div className="bg-white rounded-xl shadow-2xl overflow-hidden flex items-center justify-center" style={{ width: '720px', minHeight: '520px', transform: `scale(${zoomMultiplier})` }}>
+                    {(previewAttachmentRecord.fileName || '').toLowerCase().endsWith('.pdf') ? (
+                      <iframe src={attachmentUrl} title={previewAttachmentRecord.fileName || 'Attachment preview'} className="w-[720px] h-[520px] border-0" />
+                    ) : (
+                      <img src={attachmentUrl} alt="Training proof attachment" className="max-w-[720px] max-h-[520px] object-contain" />
+                    )}
+                  </div>
+                ) : (
+                  <div className="text-sm text-slate-400">{currentLang === 'zh' ? '没有可预览的附件。' : 'No attachment is available to preview.'}</div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* QUICK CORRECTIONS MODAL (Satisfying "Edit incorrect training data when necessary") */}
       {editingRecord && (

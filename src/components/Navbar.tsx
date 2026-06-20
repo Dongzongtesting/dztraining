@@ -1,4 +1,5 @@
 import React from 'react';
+import { getUserDisplayName } from '../utils/displayName';
 import { TRANSLATIONS, Language } from '../translations';
 import { User } from '../types';
 import { Shield, User as UserIcon, Globe, Layers, BookOpen, LogOut } from 'lucide-react';
@@ -87,8 +88,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                       : (currentLang === 'zh' ? '人事处 (审核专员)' : 'HR Agent')
                     }
                   </span>
-                  <span className="text-[10px] sm:text-xs font-bold text-slate-800 leading-normal truncate max-w-[50px] sm:max-w-[100px]" title={`${currentUser.chineseName} (${currentUser.name})`}>
-                    {currentUser.chineseName}
+                  <span className="text-[10px] sm:text-xs font-bold text-slate-800 leading-normal truncate max-w-[50px] sm:max-w-[100px]" title={getUserDisplayName(currentUser, currentLang)}>
+                    {getUserDisplayName(currentUser, currentLang)}
                   </span>
                 </div>
 
@@ -101,7 +102,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 >
                   {usersList.map((usr) => (
                     <option key={usr.id} value={usr.id}>
-                      [{usr.role === 'hr_admin' ? 'HR ADMIN' : usr.role === 'hr_agent' ? 'HR AGENT' : 'STAFF'}] {usr.chineseName}
+                      [{usr.role === 'hr_admin' ? 'HR ADMIN' : usr.role === 'hr_agent' ? 'HR AGENT' : 'STAFF'}] {getUserDisplayName(usr, currentLang)}
                     </option>
                   ))}
                 </select>
@@ -121,8 +122,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <span className="text-[8px] sm:text-[10px] text-slate-500 font-semibold uppercase tracking-wider leading-none">
                     {currentLang === 'zh' ? '职员' : 'Staff'}
                   </span>
-                  <span className="text-[10px] sm:text-xs font-bold text-slate-800 leading-normal truncate max-w-[50px] sm:max-w-[100px]" title={`${currentUser.chineseName} (${currentUser.name})`}>
-                    {currentUser.chineseName}
+                  <span className="text-[10px] sm:text-xs font-bold text-slate-800 leading-normal truncate max-w-[50px] sm:max-w-[100px]" title={getUserDisplayName(currentUser, currentLang)}>
+                    {getUserDisplayName(currentUser, currentLang)}
                   </span>
                 </div>
               </div>
