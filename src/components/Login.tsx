@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
-import { getUserDisplayName } from '../utils/displayName';
 import { TRANSLATIONS, Language } from '../translations';
 import { User } from '../types';
 import { authenticateUser } from '../lib/api';
-import { Shield, User as UserIcon, Lock, Mail, Eye, EyeOff, Sparkles, LogIn, Compass } from 'lucide-react';
+import { Lock, Mail, Eye, EyeOff, Sparkles, LogIn, Compass } from 'lucide-react';
 
 interface LoginProps {
   currentLang: Language;
@@ -72,12 +71,6 @@ export const Login: React.FC<LoginProps> = ({
           : 'Incorrect password. Please verify current login credentials.'
       );
     }
-  };
-
-  const handlePrefill = (user: User) => {
-    setEmail(user.email);
-    setPassword(user.password || 'staff123');
-    setError(null);
   };
 
   return (
@@ -196,42 +189,6 @@ export const Login: React.FC<LoginProps> = ({
             </button>
           </form>
 
-          {/* HELP ACCESSIBILITY SECTION (Aesthetic Prefills) */}
-          <div className="border-t border-slate-100 pt-5 space-y-3.5">
-            <span className="block text-[11px] font-bold uppercase text-slate-400 tracking-widest text-center">
-              💡 {currentLang === 'zh' ? '演示及测试快捷入口' : 'Demo & Auditor Access Helper'}
-            </span>
-            
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-              {usersList.map((usr) => (
-                <button
-                  key={usr.id}
-                  type="button"
-                  onClick={() => handlePrefill(usr)}
-                  className="p-2 border border-slate-100 rounded-xl bg-slate-50 hover:bg-blue-50/50 hover:border-blue-250 transition text-left flex items-start space-x-2 cursor-pointer group"
-                >
-                  <div className="mt-0.5">
-                    {(usr.role === 'hr_admin' || usr.role === 'hr_agent') ? (
-                      <Shield className={`w-3.5 h-3.5 ${usr.role === 'hr_admin' ? 'text-amber-500' : 'text-indigo-500'}`} />
-                    ) : (
-                      <UserIcon className="w-3.5 h-3.5 text-blue-700 group-hover:scale-105 transition" />
-                    )}
-                  </div>
-                  <div className="flex-1 overflow-hidden">
-                    <div className="font-bold text-slate-700 truncate leading-snug">
-                      {getUserDisplayName(usr, currentLang)}
-                    </div>
-                    <div className="text-[10px] text-slate-400 font-mono flex justify-between">
-                      <span className={usr.role === 'hr_admin' ? 'text-amber-600 font-bold' : usr.role === 'hr_agent' ? 'text-indigo-600 font-bold' : ''}>
-                        {usr.role === 'hr_admin' ? 'HR ADMIN' : usr.role === 'hr_agent' ? 'HR AGENT' : 'STAFF'}
-                      </span>
-                      <span>pass: {usr.password || 'staff123'}</span>
-                    </div>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
 
         {/* Simple footer security note */}
