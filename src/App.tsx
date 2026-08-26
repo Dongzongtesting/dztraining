@@ -532,6 +532,40 @@ export default function App() {
       actorEmail: user.email,
       remarks: `${user.role.toUpperCase()} account signed in.`
     }, user);
+
+    void fetchAppState()
+      .then((remote) => {
+        if (!remote.initialized) return;
+        const remoteDepartments = normalizeDepartments(remote.departments);
+        const remoteEvaluationTemplates = remote.evaluationTemplates?.length ? remote.evaluationTemplates : DEFAULT_EVALUATION_TEMPLATES;
+
+        setUsers(remote.users);
+        setRecords(remote.records);
+        setAnnouncements(remote.announcements);
+        setPolicies(remote.policies);
+        setDepartments(remoteDepartments);
+        setPointRule(remote.pointRule || INITIAL_POI_RULES);
+        setAuditLogs(remote.logs);
+        setNotifications(remote.notifications);
+        setEvaluationTemplates(remoteEvaluationTemplates);
+        setEvaluationResponses(remote.evaluationResponses || []);
+        setAdminPassword(remote.adminPassword || 'admin123');
+
+        localStorage.setItem('dz_users', JSON.stringify(remote.users));
+        localStorage.setItem('dz_records', JSON.stringify(remote.records));
+        localStorage.setItem('dz_announcements', JSON.stringify(remote.announcements));
+        localStorage.setItem('dz_policies', JSON.stringify(remote.policies));
+        localStorage.setItem('dz_departments', JSON.stringify(remoteDepartments));
+        localStorage.setItem('dz_rule', JSON.stringify(remote.pointRule || INITIAL_POI_RULES));
+        localStorage.setItem('dz_logs', JSON.stringify(remote.logs));
+        localStorage.setItem('dz_notifications', JSON.stringify(remote.notifications));
+        localStorage.setItem('dz_evaluation_templates', JSON.stringify(remoteEvaluationTemplates));
+        localStorage.setItem('dz_evaluation_responses', JSON.stringify(remote.evaluationResponses || []));
+        localStorage.setItem('dz_admin_password', JSON.stringify(remote.adminPassword || 'admin123'));
+      })
+      .catch((error) => {
+        console.warn('Cloud data refresh after login failed; continuing with local cache.', error);
+      });
   };
 
   const handleLogout = () => {

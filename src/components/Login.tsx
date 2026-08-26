@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { TRANSLATIONS, Language } from '../translations';
 import { User } from '../types';
 import { authenticateUser } from '../lib/api';
-import { Lock, Mail, Eye, EyeOff, Sparkles, LogIn, Compass } from 'lucide-react';
+import { Lock, Mail, Eye, EyeOff, Sparkles, LogIn } from 'lucide-react';
 
 interface LoginProps {
   currentLang: Language;
@@ -15,9 +15,7 @@ interface LoginProps {
 export const Login: React.FC<LoginProps> = ({
   currentLang,
   onLogin,
-  usersList,
-  adminPassword,
-  onLangChange
+  onLangChange,
 }) => {
   const t = TRANSLATIONS[currentLang];
   const [email, setEmail] = useState('');
@@ -29,54 +27,29 @@ export const Login: React.FC<LoginProps> = ({
     e.preventDefault();
     setError(null);
 
-    // Find the user by email (case insensitive comparison)
     const normalizedEmail = email.trim().toLowerCase();
-    const matchedUser = usersList.find(u => u.email.toLowerCase() === normalizedEmail);
-
-    if (!matchedUser) {
-      setError(
-        currentLang === 'zh' 
-          ? '※ 未找到对应的用户账号，请检查邮箱是否输入正确！' 
-          : 'No account matching this email was found. Please check and try again.'
-      );
+    if (!normalizedEmail || !password) {
+      setError(currentLang === 'zh' ? '请输入电子邮箱和登录密码。' : 'Please enter both email and password.');
       return;
     }
 
-    // Passwords check
-    // If the user's role is HR, verify with either their personal password or the defined admin password.
-    const userStoredPassword = matchedUser.password || 'staff123';
-    
-    let isPasswordCorrect = password === userStoredPassword;
-    if ((matchedUser.role === 'hr_admin' || matchedUser.role === 'hr_agent') && adminPassword && password === adminPassword) {
-      isPasswordCorrect = true;
-    }
-
-    if (isPasswordCorrect) {
-      try {
-        const session = await authenticateUser(matchedUser.email, password);
-        onLogin(session.user, session.token);
-      } catch (authError) {
-        setError(
-          authError instanceof Error
-            ? authError.message
-            : currentLang === 'zh'
-              ? '无法建立安全登入会话，请稍后再试。'
-              : 'Unable to create a secure login session. Please try again.'
-        );
-      }
-    } else {
+    try {
+      const session = await authenticateUser(normalizedEmail, password);
+      onLogin(session.user, session.token);
+      return;
+    } catch (authError) {
       setError(
-        currentLang === 'zh'
-          ? '※ 登录密码验证错误，请输入正确的密码！'
-          : 'Incorrect password. Please verify current login credentials.'
+        authError instanceof Error
+          ? authError.message
+          : currentLang === 'zh'
+            ? '无法建立安全登录会话，请稍后再试。'
+            : 'Unable to create a secure login session. Please try again.',
       );
     }
   };
 
   return (
     <div className="min-h-screen bg-slate-900 flex flex-col justify-center items-center py-12 px-4 sm:px-6 lg:px-8 relative overflow-hidden font-sans">
-      
-      {/* Floating Language Toggler */}
       {onLangChange && (
         <div className="absolute top-4 right-4 z-20">
           <button
@@ -89,13 +62,10 @@ export const Login: React.FC<LoginProps> = ({
         </div>
       )}
 
-      {/* Dynamic Ambient light blobs for background styling */}
       <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-blue-750 rounded-full mix-blend-multiply filter blur-3xl opacity-20 animate-pulse pointer-events-none"></div>
       <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-indigo-900 rounded-full mix-blend-multiply filter blur-3xl opacity-25 animate-pulse pointer-events-none" style={{ animationDelay: '2s' }}></div>
 
       <div className="z-10 w-full max-w-lg space-y-8">
-        
-        {/* Main Brand Logo Header block */}
         <div className="text-center space-y-4">
           <div className="inline-flex flex-col items-center justify-center w-16 h-16 rounded-2xl bg-blue-700 text-white border-2 border-amber-400 shadow-xl">
             <span className="text-sm font-black mt-1 leading-none tracking-tight">董总</span>
@@ -111,7 +81,6 @@ export const Login: React.FC<LoginProps> = ({
           </div>
         </div>
 
-        {/* Form Container Card */}
         <div className="bg-white rounded-3xl border border-slate-700/10 shadow-2xl p-8 space-y-6">
           <div className="border-b border-slate-100 pb-4 text-center">
             <span className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-blue-50 text-blue-700 text-xs font-bold leading-none">
@@ -124,7 +93,6 @@ export const Login: React.FC<LoginProps> = ({
           </div>
 
           <form onSubmit={handleFormSubmit} className="space-y-5">
-            {/* EMAIL ADRESS */}
             <div className="space-y-1.5">
               <label className="block text-xs font-bold uppercase text-slate-500 tracking-wider">
                 {currentLang === 'zh' ? '电子邮箱地址' : 'Account Email Address'}
@@ -144,7 +112,6 @@ export const Login: React.FC<LoginProps> = ({
               </div>
             </div>
 
-            {/* PASSWORD */}
             <div className="space-y-1.5">
               <label className="block text-xs font-bold uppercase text-slate-500 tracking-wider">
                 {currentLang === 'zh' ? '登录密码' : 'Password'}
@@ -154,7 +121,7 @@ export const Login: React.FC<LoginProps> = ({
                   <Lock className="w-4 h-4" />
                 </span>
                 <input
-                  type={showPassword ? "text" : "password"}
+                  type={showPassword ? 'text' : 'password'}
                   required
                   placeholder="••••••••"
                   value={password}
@@ -165,21 +132,19 @@ export const Login: React.FC<LoginProps> = ({
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-slate-450 hover:text-slate-700 transition"
-                  title={showPassword ? "Hide password" : "Show password"}
+                  title={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? <EyeOff className="w-4.5 h-4.5" /> : <Eye className="w-4.5 h-4.5" />}
                 </button>
               </div>
             </div>
 
-            {/* Error messaging */}
             {error && (
               <div className="bg-rose-50 border border-rose-200 text-rose-800 text-xs px-4 py-3 rounded-xl font-semibold animate-shake">
                 {error}
               </div>
             )}
 
-            {/* SIGN IN BUTTON */}
             <button
               type="submit"
               className="w-full bg-blue-700 hover:bg-blue-850 text-white font-bold py-3.5 rounded-xl text-sm transition shadow-lg flex items-center justify-center space-x-2 active:scale-95"
@@ -188,16 +153,13 @@ export const Login: React.FC<LoginProps> = ({
               <span>{currentLang === 'zh' ? '安全验证登录' : 'Sign In To Account'}</span>
             </button>
           </form>
-
         </div>
 
-        {/* Simple footer security note */}
         <div className="text-center text-slate-400 text-xs flex justify-center items-center space-x-1.5 leading-none">
-          <span>🔒 SHA-256 Synchronized Local Ledger</span>
+          <span>🔒 Server-secured synchronized ledger</span>
           <span>•</span>
           <span>Dong Zong HR Unit 2026</span>
         </div>
-
       </div>
     </div>
   );

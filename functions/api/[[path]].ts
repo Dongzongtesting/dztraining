@@ -23,6 +23,7 @@ interface Env {
   RESEND_API_KEY?: string;
   MAIL_FROM?: string;
   SESSION_SECRET?: string;
+  REQUIRE_SESSION_SECRET?: string;
 }
 
 type PagesFunction<TEnv> = (context: {
@@ -105,8 +106,12 @@ const fromBase64Url = (input: string) => {
 };
 
 async function getSessionSecret(env: Env) {
+  if (env.SESSION_SECRET) return env.SESSION_SECRET;
+  if (env.REQUIRE_SESSION_SECRET === 'true') {
+    throw new Error('SESSION_SECRET is required for secure production sessions');
+  }
   const adminPasswordRow = await env.DB.prepare(`SELECT value FROM app_settings WHERE key = 'admin_password'`).first<{ value: string }>();
-  return env.SESSION_SECRET || adminPasswordRow?.value || 'dztraining-local-session-secret';
+  return adminPasswordRow?.value || 'dztraining-local-session-secret';
 }
 
 async function signSession(env: Env, payload: SessionPayload) {
@@ -486,6 +491,10 @@ async function handleAuth(request: Request, env: Env, path: string[]) {
 
 async function handleState(request: Request, env: Env, path: string[]) {
   if (request.method === 'GET' && path.length === 1) {
+    if (await hasUsers(env)) {
+      const session = await verifySession(env, request);
+      if (!session) return json({ error: 'Unauthorized state read' }, 401);
+    }
     return json(await getState(env));
   }
 
@@ -528,6 +537,9 @@ async function handleState(request: Request, env: Env, path: string[]) {
 }
 
 async function handleFiles(request: Request, env: Env, path: string[]) {
+  const session = await requireSession(env, request);
+  if (!session) return json({ error: 'Unauthorized file access' }, 401);
+
   if (request.method === 'POST' && path.length === 1) {
     const contentType = request.headers.get('content-type') || 'application/octet-stream';
     const originalName = request.headers.get('x-file-name') || 'attachment';
@@ -571,6 +583,7 @@ async function handleFiles(request: Request, env: Env, path: string[]) {
   }
 
   if (request.method === 'DELETE') {
+    if (session.role !== 'hr_admin') return json({ error: 'Only HR Admin can delete uploaded files' }, 403);
     await env.FILES.delete(key);
     return json({ ok: true });
   }
@@ -582,6 +595,9 @@ async function handleEmail(request: Request, env: Env, path: string[]) {
   if (request.method !== 'POST' || path[1] !== 'mandatory-announcement') {
     return json({ error: 'Method not allowed' }, 405);
   }
+  const session = await requireSession(env, request);
+  if (!session) return json({ error: 'Unauthorized email request' }, 401);
+  if (session.role === 'staff') return json({ error: 'Only HR can send mandatory announcement emails' }, 403);
 
   const body = await request.json() as {
     subject?: string;

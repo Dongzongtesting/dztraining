@@ -83,12 +83,29 @@ For Git-connected deployments, use:
 Confirm that the production Pages project has both `DB` and `FILES` bindings.
 If they are configured in the Cloudflare dashboard, redeploy after adding them.
 
+Configure the session-signing secret before using the system with real staff
+accounts:
+
+```powershell
+npx wrangler pages secret put SESSION_SECRET --project-name dztraining
+npx wrangler pages secret put REQUIRE_SESSION_SECRET --project-name dztraining
+```
+
+Use a long random value for `SESSION_SECRET`, and set
+`REQUIRE_SESSION_SECRET` to `true` after the secret is present. This prevents
+production sessions from being signed with the legacy administrator password
+fallback.
+
 ## Runtime behavior
 
-- `/api/state` reads all application collections from D1.
+- `/api/state` reads all application collections from D1 for authenticated
+  users. The first empty database bootstrap remains available before user
+  accounts exist.
 - `/api/state/:collection` replaces one collection transactionally.
-- `/api/files` uploads PDF, PNG, and JPEG attachments to Workers KV.
-- `/api/files/:key` serves stored attachments through the application origin.
+- `/api/files` uploads PDF, PNG, and JPEG attachments to Workers KV for signed
+  in users.
+- `/api/files/:key` serves stored attachments through the application origin
+  for signed in users.
 - Browser local storage remains an offline cache if the cloud API is unavailable.
 
 ## Free-plan limits
@@ -113,3 +130,11 @@ Before using real personnel information:
 4. Put the application behind Cloudflare Access or another identity provider.
 5. Restrict file read/write routes by authenticated user and role.
 6. Configure a custom domain and update the canonical URL in `index.html`.
+
+Implemented hardening:
+
+- Full `/api/state` reads now require a valid login session after setup.
+- `/api/files` upload/read/delete routes now require a valid login session;
+  file deletion is HR Admin only.
+- Mandatory announcement email sending now requires HR Admin or HR Agent.
+- Login is server-first and refreshes cloud state after authentication.
