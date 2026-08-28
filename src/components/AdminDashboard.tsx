@@ -630,7 +630,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         targetPoints: (finalRole === 'hr_admin' || finalRole === 'hr_agent') ? undefined : (Number(createPoints) || 10),
         password: createPassword.trim(),
         staffNo: createStaffNo.trim() || undefined,
-        isInactive: createInactive || undefined
+        isInactive: createInactive
       };
 
       onUpdateStaffAccount(editingStaffId, updatedUser);
@@ -667,7 +667,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         targetPoints: (finalRole === 'hr_admin' || finalRole === 'hr_agent') ? undefined : (Number(createPoints) || 10),
         password: createPassword.trim(),
         staffNo: createStaffNo.trim() || undefined,
-        isInactive: createInactive || undefined
+        isInactive: createInactive
       };
 
       onAddStaffAccount(newUser);
@@ -961,7 +961,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     onUpdateStaffAccount(profile.id, {
       ...profile,
-      isInactive: isInactive || undefined,
+      isInactive,
     });
   };
 

@@ -207,6 +207,10 @@ test('HR agent can only toggle inactive status for staff accounts', () => {
     true,
   );
   assert.equal(
+    apiPermissions.canPatchItemResource(session, 'users', { ...activeStaff, isInactive: true }, { ...activeStaff, isInactive: false, version: 2 }),
+    true,
+  );
+  assert.equal(
     apiPermissions.canPatchItemResource(session, 'users', activeStaff, { ...activeStaff, name: 'Changed Name' }),
     false,
   );
