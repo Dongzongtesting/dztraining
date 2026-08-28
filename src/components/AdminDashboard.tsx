@@ -4,6 +4,7 @@ import { User, TrainingRecord, PointRule, TrainingType, AuditLog, EvaluationTemp
 import { getCategories, saveCategories, DEFAULT_CATEGORIES, CourseCategory, getCategoryLabel } from '../utils/categories';
 import { getSkillAreas, saveSkillAreas, DEFAULT_SKILL_AREAS, SkillArea, getSkillAreaLabel } from '../utils/skillAreas';
 import { getStaffDisplayName, getUserDisplayName } from '../utils/displayName';
+import { getActiveStaffUsers, isUserInactive } from '../utils/users';
 import { canAccessAdminTab, getRoleLabel } from '../services/permissions';
 import { hasRecordConflict } from '../services/recordService';
 import { fetchBackup } from '../lib/api';
@@ -129,6 +130,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [createPoints, setCreatePoints] = useState(10);
   const [createStaffNo, setCreateStaffNo] = useState('');
   const [createRole, setCreateRole] = useState<'staff' | 'hr_admin' | 'hr_agent'>('staff');
+  const [createInactive, setCreateInactive] = useState(false);
   const [creationError, setCreationError] = useState<string | null>(null);
   const [creationSuccess, setCreationSuccess] = useState<boolean>(false);
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
@@ -234,7 +236,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [evaluationQuestionType, setEvaluationQuestionType] = useState<'rating' | 'text'>('rating');
   const [evaluationDraftQuestions, setEvaluationDraftQuestions] = useState<EvaluationTemplate['questions']>([]);
 
-  const staffUsers = users.filter(usr => usr.role === 'staff');
+  const staffUsers = getActiveStaffUsers(users);
   const sortedRecipientStaff = [...staffUsers].sort((left, right) => {
     const leftValue = recipientSortField === 'staffNo'
       ? left.staffNo?.trim() || ''
@@ -613,6 +615,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
 
       const existing = users.find(u => u.id === editingStaffId);
+      if (editingStaffId === currentUser.id && createInactive) {
+        setCreationError(currentLang === 'zh' ? '※ 无法停用当前正在使用的账号。' : 'You cannot mark your own active session account as inactive.');
+        return;
+      }
       const finalRole = currentUser.role === 'hr_admin' ? createRole : (existing ? existing.role : 'staff');
       const updatedUser: User = {
         id: editingStaffId,
@@ -623,7 +629,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         department: (finalRole === 'hr_admin' || finalRole === 'hr_agent') ? undefined : createDept,
         targetPoints: (finalRole === 'hr_admin' || finalRole === 'hr_agent') ? undefined : (Number(createPoints) || 10),
         password: createPassword.trim(),
-        staffNo: createStaffNo.trim() || undefined
+        staffNo: createStaffNo.trim() || undefined,
+        isInactive: createInactive || undefined
       };
 
       onUpdateStaffAccount(editingStaffId, updatedUser);
@@ -637,6 +644,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setCreatePoints(10);
       setCreateStaffNo('');
       setCreateRole('staff');
+      setCreateInactive(false);
       
       // Trigger a temporary success message
       setCreationSuccess(true);
@@ -658,7 +666,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         department: (finalRole === 'hr_admin' || finalRole === 'hr_agent') ? undefined : createDept,
         targetPoints: (finalRole === 'hr_admin' || finalRole === 'hr_agent') ? undefined : (Number(createPoints) || 10),
         password: createPassword.trim(),
-        staffNo: createStaffNo.trim() || undefined
+        staffNo: createStaffNo.trim() || undefined,
+        isInactive: createInactive || undefined
       };
 
       onAddStaffAccount(newUser);
@@ -672,6 +681,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setCreatePoints(10);
       setCreateStaffNo('');
       setCreateRole('staff');
+      setCreateInactive(false);
     }
 
     setTimeout(() => {
@@ -896,6 +906,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setCreatePoints(profile.targetPoints || 10);
     setCreateStaffNo(profile.staffNo || '');
     setCreateRole(profile.role);
+    setCreateInactive(profile.isInactive === true);
     setCreationError(null);
     setCreationSuccess(false);
   };
@@ -910,6 +921,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setCreatePoints(10);
     setCreateStaffNo('');
     setCreateRole('staff');
+    setCreateInactive(false);
     setCreationError(null);
     setCreationSuccess(false);
   };
@@ -936,6 +948,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         cancelEditStaff();
       }
     }
+  };
+
+  const handleToggleStaffInactive = (profile: User, isInactive: boolean) => {
+    setCreationError(null);
+    setCreationSuccess(false);
+
+    if (profile.id === currentUser.id && isInactive) {
+      setCreationError(currentLang === 'zh' ? '※ 无法停用当前正在使用的账号。' : 'You cannot mark your own active session account as inactive.');
+      return;
+    }
+
+    onUpdateStaffAccount(profile.id, {
+      ...profile,
+      isInactive: isInactive || undefined,
+    });
   };
 
   // Handles adding or editing a department
@@ -1008,7 +1035,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setDeptSuccess(null);
 
     // Safeguard: Do not allow deletion of default departments if children are mapped to it!
-    const activeStaff = users.filter(usr => usr.department === dept);
+    const activeStaff = staffUsers.filter(usr => usr.department === dept);
     if (activeStaff.length > 0) {
       const staffNames = activeStaff.map((staff) => getUserDisplayName(staff, currentLang)).slice(0, 3).join(', ');
       setDeptError(
@@ -1047,11 +1074,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     // Determine target users
     const targetUsers: User[] = [];
-    const activeStaffUsers = users.filter(usr => usr.role === 'staff');
+    const activeStaffUsers = staffUsers;
 
     if (entryMode === 'individual') {
       const selectedId = directStaffId || (activeStaffUsers[0]?.id);
-      const single = users.find(u => u.id === selectedId);
+      const single = activeStaffUsers.find(u => u.id === selectedId);
       if (!single) {
         setEntryError(currentLang === 'zh' ? '※ 请先选择或创建一个有效的职员账号！' : 'Please select a valid staff member account.');
         return;
@@ -1063,7 +1090,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         return;
       }
       bulkSelectedUserIds.forEach(id => {
-        const u = users.find(usr => usr.id === id);
+        const u = activeStaffUsers.find(usr => usr.id === id);
         if (u) targetUsers.push(u);
       });
     }
@@ -1111,9 +1138,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   React.useEffect(() => {
-    // Keep directStaffId set to a valid staff user if empty
-    const activeStaff = users.filter(usr => usr.role === 'staff');
-    if (activeStaff.length > 0 && !directStaffId) {
+    // Keep directStaffId set to an active staff user.
+    const activeStaff = getActiveStaffUsers(users);
+    if (activeStaff.length > 0 && (!directStaffId || !activeStaff.some(usr => usr.id === directStaffId))) {
       setDirectStaffId(activeStaff[0].id);
     }
   }, [users, directStaffId]);
@@ -2928,6 +2955,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 )}
 
+                <label className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-3 text-xs text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={createInactive}
+                    onChange={(event) => setCreateInactive(event.target.checked)}
+                    disabled={editingStaffId === currentUser.id}
+                    className="mt-0.5 rounded border-slate-300 text-rose-600 focus:ring-rose-500 disabled:cursor-not-allowed disabled:opacity-40"
+                  />
+                  <span>
+                    <span className="block font-extrabold text-slate-800">
+                      {currentLang === 'zh' ? '设为停用账号' : 'Set account as inactive'}
+                    </span>
+                    <span className="mt-0.5 block leading-relaxed">
+                      {currentLang === 'zh'
+                        ? '停用后无法登录，并会从培训积分统计、部门分析和指派名单中排除；历史记录仍保留。'
+                        : 'Inactive accounts cannot sign in and are excluded from statistics, department analysis, and assignment lists. Historical records remain stored.'}
+                    </span>
+                  </span>
+                </label>
+
                 {creationError && (
                   <div className="bg-rose-50 border border-rose-200 text-rose-800 text-xs px-4 py-3 rounded-xl font-medium animate-shake">
                     {creationError}
@@ -3156,12 +3203,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <th className="py-2.5 px-2">{currentLang === 'zh' ? '考核目标' : 'Target'}</th>
                         <th className="py-2.5 px-2">{currentLang === 'zh' ? '角色' : 'Role'}</th>
                         <th className="py-2.5 px-2">{currentLang === 'zh' ? '密码' : 'Password Key'}</th>
+                        <th className="py-2.5 px-2">{currentLang === 'zh' ? '状态' : 'Status'}</th>
                         <th className="py-2.5 px-2 text-right">{currentLang === 'zh' ? '操作' : 'Actions'}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {users.filter(profile => currentUser.role === 'hr_admin' || profile.role === 'staff').map((profile) => (
-                        <tr key={profile.id} className={`hover:bg-slate-50/50 transition duration-100 ${editingStaffId === profile.id ? 'bg-amber-50 pb-2' : ''}`}>
+                        <tr key={profile.id} className={`hover:bg-slate-50/50 transition duration-100 ${editingStaffId === profile.id ? 'bg-amber-50 pb-2' : ''} ${isUserInactive(profile) ? 'opacity-60 bg-slate-50/70' : ''}`}>
                           <td className="py-3 px-2">
                             <div className="font-extrabold text-slate-800 flex items-center gap-1.5 flex-wrap">
                               <span>{getUserDisplayName(profile, currentLang)}</span>
@@ -3192,6 +3240,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded border text-slate-600 font-semibold text-[10px]">
                               {profile.password || 'staff123'}
                             </span>
+                          </td>
+                          <td className="py-3 px-2">
+                            <label className="inline-flex items-center gap-1.5 text-[10px] font-bold text-slate-600">
+                              <input
+                                type="checkbox"
+                                checked={isUserInactive(profile)}
+                                onChange={(event) => handleToggleStaffInactive(profile, event.target.checked)}
+                                disabled={profile.id === currentUser.id}
+                                className="rounded border-slate-300 text-rose-600 focus:ring-rose-500 disabled:cursor-not-allowed disabled:opacity-40"
+                              />
+                              <span className={`rounded-full px-2 py-0.5 ${isUserInactive(profile) ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}`}>
+                                {isUserInactive(profile)
+                                  ? (currentLang === 'zh' ? '停用' : 'Inactive')
+                                  : (currentLang === 'zh' ? '启用' : 'Active')}
+                              </span>
+                            </label>
                           </td>
                           <td className="py-3 px-2 text-right">
                             <div className="flex items-center justify-end space-x-1">
@@ -3235,6 +3299,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       key={profile.id} 
                       className={`p-4 rounded-2xl border transition text-slate-700 flex flex-col space-y-3 ${
                         editingStaffId === profile.id ? 'bg-amber-50/50 border-amber-300' : 'bg-slate-50/40 border-slate-200 hover:bg-slate-50'
+                      } ${isUserInactive(profile) ? 'opacity-60' : ''
                       }`}
                     >
                       <div className="flex justify-between items-start gap-2">
@@ -3247,6 +3312,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           }`}>
                             {profile.role === 'hr_admin' ? 'HR ADMIN' : profile.role === 'hr_agent' ? 'HR AGENT' : 'STAFF'}
                           </span>
+                          <label className="mt-1 inline-flex items-center gap-1.5 text-[10px] font-bold text-slate-600">
+                            <input
+                              type="checkbox"
+                              checked={isUserInactive(profile)}
+                              onChange={(event) => handleToggleStaffInactive(profile, event.target.checked)}
+                              disabled={profile.id === currentUser.id}
+                              className="rounded border-slate-300 text-rose-600 focus:ring-rose-500 disabled:cursor-not-allowed disabled:opacity-40"
+                            />
+                            <span className={`rounded-full px-2 py-0.5 ${isUserInactive(profile) ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}`}>
+                              {isUserInactive(profile)
+                                ? (currentLang === 'zh' ? '停用' : 'Inactive')
+                                : (currentLang === 'zh' ? '启用' : 'Active')}
+                            </span>
+                          </label>
                         </div>
 
                         {profile.staffNo ? (
@@ -3432,7 +3511,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <div className="divide-y divide-slate-100 max-h-[500px] overflow-y-auto pr-2">
                 {departments.map((dept) => {
-                  const staffInDept = users.filter(u => u.department === dept);
+                  const staffInDept = staffUsers.filter(u => u.department === dept);
                   const staffCount = staffInDept.length;
                   return (
                     <div key={dept} className="py-3 flex items-center justify-between hover:bg-slate-50/50 transition duration-150 rounded-lg px-2">

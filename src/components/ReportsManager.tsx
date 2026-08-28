@@ -4,6 +4,7 @@ import { User, TrainingRecord, PointRule, TrainingAnnouncement, EvaluationTempla
 import { getCategories } from '../utils/categories';
 import { getSkillAreas, getSkillAreaLabel } from '../utils/skillAreas';
 import { getStaffDisplayName, getUserDisplayName } from '../utils/displayName';
+import { getActiveStaffEmailSet, getActiveStaffUsers, isRecordForActiveStaff } from '../utils/users';
 import { EvaluationReport } from './reports/EvaluationReport';
 import { 
   BarChart4, Download, FileText, PieChart, TrendingUp, Calendar, CheckSquare, Sparkles, List,
@@ -50,7 +51,9 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
   const [previewAttachmentRecord, setPreviewAttachmentRecord] = useState<TrainingRecord | null>(null);
   const [zoomMultiplier, setZoomMultiplier] = useState(1);
 
-  const staffUsers = users.filter(u => u.role === 'staff');
+  const staffUsers = getActiveStaffUsers(users);
+  const activeStaffEmails = getActiveStaffEmailSet(users);
+  const reportRecords = records.filter(record => isRecordForActiveStaff(record, activeStaffEmails));
 
   // Helper helper calculations
   const calculatePoints = (hours: number) => {
@@ -59,8 +62,8 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
 
   // 1. INDIVIDUAL STATISTICS
   const staffSummaryData = staffUsers.map(usr => {
-    const verifiedRecs = records.filter(r => r.staffEmail === usr.email && r.status === 'Verified');
-    const pendingRecs = records.filter(r => r.staffEmail === usr.email && r.status === 'Pending Verification');
+    const verifiedRecs = reportRecords.filter(r => r.staffEmail === usr.email && r.status === 'Verified');
+    const pendingRecs = reportRecords.filter(r => r.staffEmail === usr.email && r.status === 'Pending Verification');
     const hours = verifiedRecs.reduce((sum, r) => sum + r.duration, 0);
     const points = calculatePoints(hours);
     const pendingHours = pendingRecs.reduce((sum, r) => sum + r.duration, 0);
@@ -79,16 +82,16 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
   });
 
   // 2. DEPARTMENT STATISTICS
-  const departmentsList = Array.from(new Set(users.filter(u => u.role === 'staff').map(u => u.department)));
+  const departmentsList = Array.from(new Set(staffUsers.map(u => u.department)));
   const departmentData = departmentsList.map(dept => {
     // Verified hours and points for this department
     const deptStaff = staffUsers.filter(u => u.department === dept);
     const emails = deptStaff.map(u => u.email);
     
-    const verifiedRecs = records.filter(r => emails.includes(r.staffEmail) && r.status === 'Verified');
+    const verifiedRecs = reportRecords.filter(r => emails.includes(r.staffEmail) && r.status === 'Verified');
     const hours = verifiedRecs.reduce((sum, r) => sum + r.duration, 0);
     const points = deptStaff.reduce((sum, u) => {
-      const uHours = records.filter(r => r.staffEmail === u.email && r.status === 'Verified').reduce((s, r) => s + r.duration, 0);
+      const uHours = reportRecords.filter(r => r.staffEmail === u.email && r.status === 'Verified').reduce((s, r) => s + r.duration, 0);
       return sum + calculatePoints(uHours);
     }, 0);
     
@@ -110,7 +113,7 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
   }));
 
   const typeData = types.map(tSpec => {
-    const matchingVerified = records.filter(r => r.type === tSpec.key && r.status === 'Verified');
+    const matchingVerified = reportRecords.filter(r => r.type === tSpec.key && r.status === 'Verified');
     const hours = matchingVerified.reduce((sum, r) => sum + r.duration, 0);
     
     return {
@@ -122,7 +125,7 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
   });
 
   const skillAreaData = getSkillAreas().map((area) => {
-    const matchingVerified = records.filter(r => r.skillArea === area.id && r.status === 'Verified');
+    const matchingVerified = reportRecords.filter(r => r.skillArea === area.id && r.status === 'Verified');
     const hours = matchingVerified.reduce((sum, r) => sum + r.duration, 0);
 
     return {
@@ -133,7 +136,7 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
     };
   });
 
-  const untaggedSkillAreaRecords = records.filter(r => !r.skillArea && r.status === 'Verified');
+  const untaggedSkillAreaRecords = reportRecords.filter(r => !r.skillArea && r.status === 'Verified');
   if (untaggedSkillAreaRecords.length > 0) {
     skillAreaData.push({
       key: 'unspecified',
@@ -143,14 +146,14 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
     });
   }
 
-  const totalVerifiedHoursAll = records.filter(r => r.status === 'Verified').reduce((sum, r) => sum + r.duration, 0);
+  const totalVerifiedHoursAll = reportRecords.filter(r => r.status === 'Verified').reduce((sum, r) => sum + r.duration, 0);
 
   // 4. COMPREHENSIVE DETAILED RECORDS LISTING (STAFF & HR LISTING)
   const availableTrainingYears: string[] = Array.from(
-    new Set<string>(records.map((record) => record.date.slice(0, 4)))
+    new Set<string>(reportRecords.map((record) => record.date.slice(0, 4)))
   ).sort((a, b) => b.localeCompare(a));
 
-  const filteredDetailedRecords = records
+  const filteredDetailedRecords = reportRecords
     .filter(r => {
       const matchesSearch = 
         r.title.toLowerCase().includes(detailsSearch.toLowerCase()) ||

@@ -11,6 +11,7 @@ export interface User {
   targetPoints?: number;
   password?: string;
   staffNo?: string;
+  isInactive?: boolean;
 }
 
 export interface TrainingRecord {

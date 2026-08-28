@@ -5,6 +5,7 @@ const announcementService = await import('../src/services/announcementService.ts
 const evaluationService = await import('../src/services/evaluationService.ts');
 const permissions = await import('../src/services/permissions.ts');
 const auditService = await import('../src/services/auditService.ts');
+const userUtils = await import('../src/utils/users.ts');
 
 const staff = {
   id: 'u-staff',
@@ -174,4 +175,24 @@ test('permission helper centralizes logbook access', () => {
   assert.equal(permissions.canViewAuditLogbook({ role: 'staff' }), false);
   assert.equal(permissions.canAccessAdminTab({ role: 'hr_agent' }, 'audit'), false);
   assert.equal(permissions.canAccessAdminTab({ role: 'hr_agent' }, 'approvals'), true);
+});
+
+test('inactive staff are excluded from active analytics helpers', () => {
+  const users = [
+    staff,
+    {
+      ...staff,
+      id: 'u-inactive',
+      email: 'inactive@example.test',
+      isInactive: true,
+    },
+    hrAdmin,
+  ];
+
+  const activeStaff = userUtils.getActiveStaffUsers(users);
+  assert.deepEqual(activeStaff.map(user => user.email), [staff.email]);
+
+  const activeStaffEmails = userUtils.getActiveStaffEmailSet(users);
+  assert.equal(userUtils.isRecordForActiveStaff({ staffEmail: staff.email }, activeStaffEmails), true);
+  assert.equal(userUtils.isRecordForActiveStaff({ staffEmail: 'inactive@example.test' }, activeStaffEmails), false);
 });

@@ -8,6 +8,7 @@ import { ReportsManager } from './components/ReportsManager';
 import { Login } from './components/Login';
 import { announcementApi, authenticateUser, createRemoteRecord, deleteRemoteRecord, evaluationResponseApi, evaluationTemplateApi, fetchAppState, patchRemoteRecord, saveRemoteCollection, sendMandatoryAnnouncementEmail, type RemoteCollection, userApi } from './lib/api';
 import { getUserDisplayName } from './utils/displayName';
+import { isUserInactive } from './utils/users';
 import { createAuditLog, prependAuditLog } from './services/auditService';
 import { applyRecordVerification, stampRecordUpdate } from './services/recordService';
 import { updateMandatoryAssignmentResponse } from './services/announcementService';
@@ -213,9 +214,17 @@ export default function App() {
           active = { ...matchingDbUser };
         }
 
-        sessionStorage.setItem('dz_active_user', JSON.stringify(active));
-        localStorage.setItem('dz_active_user', JSON.stringify(active));
-        setCurrentUser(active);
+        if (isUserInactive(active)) {
+          localStorage.removeItem('dz_active_user');
+          sessionStorage.removeItem('dz_active_user');
+          localStorage.removeItem('dz_session_token');
+          sessionStorage.removeItem('dz_session_token');
+          setCurrentUser(null);
+        } else {
+          sessionStorage.setItem('dz_active_user', JSON.stringify(active));
+          localStorage.setItem('dz_active_user', JSON.stringify(active));
+          setCurrentUser(active);
+        }
       } else {
         setCurrentUser(null);
       }
@@ -313,6 +322,14 @@ export default function App() {
           if (currentUser) {
             const upToDate = parsedUsers.find((u: User) => u.id === currentUser.id);
             if (upToDate && JSON.stringify(upToDate) !== JSON.stringify(currentUser)) {
+              if (isUserInactive(upToDate)) {
+                setCurrentUser(null);
+                localStorage.removeItem('dz_active_user');
+                sessionStorage.removeItem('dz_active_user');
+                localStorage.removeItem('dz_session_token');
+                sessionStorage.removeItem('dz_session_token');
+                return;
+              }
               setCurrentUser(upToDate);
               sessionStorage.setItem('dz_active_user', JSON.stringify(upToDate));
             }

@@ -3,6 +3,7 @@ import { TRANSLATIONS, Language } from '../translations';
 import { User, TrainingAnnouncement, EvaluationTemplate, EvaluationResponse } from '../types';
 import { getUserDisplayName } from '../utils/displayName';
 import { getSkillAreas, getSkillAreaLabel } from '../utils/skillAreas';
+import { getActiveStaffUsers } from '../utils/users';
 import { formatValidationErrors, validateAnnouncementForm } from '../services/formValidationService';
 import { 
   Megaphone, Calendar, MapPin, UserCheck, Anchor, Link2,
@@ -70,7 +71,7 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
   const [viewingAnn, setViewingAnn] = useState<TrainingAnnouncement | null>(null);
   const [evaluatingAnn, setEvaluatingAnn] = useState<TrainingAnnouncement | null>(null);
   const [evaluationAnswers, setEvaluationAnswers] = useState<Record<string, string | number>>({});
-  const staffUsers = users.filter(user => user.role === 'staff');
+  const staffUsers = getActiveStaffUsers(users);
 
   const canViewAnnouncement = (announcement: TrainingAnnouncement) => {
     if (isHr) return true;
@@ -119,7 +120,10 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
     setFormSkillArea(ann.skillArea || getSkillAreas()[0]?.id || 'communication');
     setFormCapacityLimit(ann.capacityLimit || 0);
     setFormIsMandatory(!!ann.isMandatory);
-    setFormAssignedUserIds((ann.assignedStaff || []).map(staff => staff.email));
+    const activeStaffEmails = new Set(staffUsers.map(staff => staff.email.toLowerCase()));
+    setFormAssignedUserIds((ann.assignedStaff || [])
+      .map(staff => staff.email)
+      .filter(email => activeStaffEmails.has(email.toLowerCase())));
     setFormEvaluationTemplateId(ann.evaluationTemplateId || evaluationTemplates[0]?.id || '');
     setFormDeadline(ann.deadline);
     setFormRegLink(ann.registrationLink);
