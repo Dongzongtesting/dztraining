@@ -1,7 +1,7 @@
 import { requireSession } from '../shared/auth';
 import { ITEM_RESOURCES, TABLES } from '../shared/database';
 import { json } from '../shared/http';
-import { canStaffPatchAnnouncement, canWriteItemResource } from '../shared/permissions';
+import { canPatchItemResource, canStaffPatchAnnouncement, canWriteItemResource } from '../shared/permissions';
 import type { Env, ItemResource } from '../shared/types';
 
 export async function handleItemResource(request: Request, env: Env, resource: ItemResource, path: string[]) {
@@ -32,9 +32,6 @@ export async function handleItemResource(request: Request, env: Env, resource: I
   const existing = await env.DB.prepare(`SELECT payload, version FROM ${table} WHERE id = ?`).bind(id).first() as { payload: string; version: number } | null;
   if (!existing) return json({ error: 'Item not found' }, 404);
   const existingItem = JSON.parse(existing.payload) as Record<string, unknown>;
-  if (!(resource === 'announcements' && session.role === 'staff') && !canWriteItemResource(session, resource, existingItem)) {
-    return json({ error: 'Forbidden for this account role' }, 403);
-  }
 
   if (request.method === 'PATCH') {
     const body = await request.json() as { patch?: Record<string, unknown>; expectedVersion?: number };
@@ -51,7 +48,7 @@ export async function handleItemResource(request: Request, env: Env, resource: I
       if (!canStaffPatchAnnouncement(session, existingItem, nextItem)) {
         return json({ error: 'Staff can only update their own announcement registration or mandatory response' }, 403);
       }
-    } else if (!canWriteItemResource(session, resource, nextItem)) {
+    } else if (!canPatchItemResource(session, resource, existingItem, nextItem)) {
       return json({ error: 'Forbidden for this account role' }, 403);
     }
     await env.DB.prepare(
@@ -62,6 +59,9 @@ export async function handleItemResource(request: Request, env: Env, resource: I
   }
 
   if (request.method === 'DELETE') {
+    if (!canWriteItemResource(session, resource, existingItem)) {
+      return json({ error: 'Forbidden for this account role' }, 403);
+    }
     const body = await request.json().catch(() => ({})) as { expectedVersion?: number };
     if (body.expectedVersion !== undefined && Number(body.expectedVersion) !== Number(existing.version)) {
       return json({ error: 'Item was updated by another user. Please reload before deleting.', currentVersion: existing.version }, 409);

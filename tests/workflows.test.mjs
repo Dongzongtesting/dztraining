@@ -6,6 +6,7 @@ const evaluationService = await import('../src/services/evaluationService.ts');
 const permissions = await import('../src/services/permissions.ts');
 const auditService = await import('../src/services/auditService.ts');
 const userUtils = await import('../src/utils/users.ts');
+const apiPermissions = await import('../functions/api/shared/permissions.ts');
 
 const staff = {
   id: 'u-staff',
@@ -195,4 +196,22 @@ test('inactive staff are excluded from active analytics helpers', () => {
   const activeStaffEmails = userUtils.getActiveStaffEmailSet(users);
   assert.equal(userUtils.isRecordForActiveStaff({ staffEmail: staff.email }, activeStaffEmails), true);
   assert.equal(userUtils.isRecordForActiveStaff({ staffEmail: 'inactive@example.test' }, activeStaffEmails), false);
+});
+
+test('HR agent can only toggle inactive status for staff accounts', () => {
+  const session = { role: 'hr_agent', email: 'agent@example.test', exp: Date.now() + 1000 };
+  const activeStaff = { ...staff, isInactive: undefined };
+
+  assert.equal(
+    apiPermissions.canPatchItemResource(session, 'users', activeStaff, { ...activeStaff, isInactive: true, version: 2 }),
+    true,
+  );
+  assert.equal(
+    apiPermissions.canPatchItemResource(session, 'users', activeStaff, { ...activeStaff, name: 'Changed Name' }),
+    false,
+  );
+  assert.equal(
+    apiPermissions.canPatchItemResource(session, 'users', hrAdmin, { ...hrAdmin, isInactive: true }),
+    false,
+  );
 });

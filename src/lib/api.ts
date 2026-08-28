@@ -41,6 +41,16 @@ export type RemoteCollection =
 const getSessionToken = () =>
   sessionStorage.getItem('dz_session_token') || localStorage.getItem('dz_session_token') || '';
 
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 const request = async <T>(url: string, options?: RequestInit): Promise<T> => {
   const headers = new Headers(options?.headers);
   const sessionToken = getSessionToken();
@@ -54,7 +64,7 @@ const request = async <T>(url: string, options?: RequestInit): Promise<T> => {
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => null) as { error?: string } | null;
-    throw new Error(detail?.error || `Request failed (${response.status})`);
+    throw new ApiError(detail?.error || `Request failed (${response.status})`, response.status);
   }
   return response.json() as Promise<T>;
 };

@@ -6,7 +6,7 @@ import { AnnouncementManager } from './components/AnnouncementManager';
 import { PolicyManager } from './components/PolicyManager';
 import { ReportsManager } from './components/ReportsManager';
 import { Login } from './components/Login';
-import { announcementApi, authenticateUser, createRemoteRecord, deleteRemoteRecord, evaluationResponseApi, evaluationTemplateApi, fetchAppState, patchRemoteRecord, saveRemoteCollection, sendMandatoryAnnouncementEmail, type RemoteCollection, userApi } from './lib/api';
+import { ApiError, announcementApi, authenticateUser, createRemoteRecord, deleteRemoteRecord, evaluationResponseApi, evaluationTemplateApi, fetchAppState, patchRemoteRecord, saveRemoteCollection, sendMandatoryAnnouncementEmail, type RemoteCollection, userApi } from './lib/api';
 import { getUserDisplayName } from './utils/displayName';
 import { isUserInactive } from './utils/users';
 import { createAuditLog, prependAuditLog } from './services/auditService';
@@ -98,6 +98,10 @@ export default function App() {
 
   // Navigation state (Default active sub-tab)
   const [activeNav, setActiveNav] = useState<'dashboard' | 'announcements' | 'policy' | 'reports'>('dashboard');
+
+  const clearStoredSession = () => {
+    clearStoredSession();
+  };
 
   // Load from LocalStorage or fallback to INITIALS on Mount
   useEffect(() => {
@@ -215,11 +219,7 @@ export default function App() {
         }
 
         if (isUserInactive(active)) {
-          localStorage.removeItem('dz_active_user');
-          sessionStorage.removeItem('dz_active_user');
-          localStorage.removeItem('dz_session_token');
-          sessionStorage.removeItem('dz_session_token');
-          setCurrentUser(null);
+          clearStoredSession();
         } else {
           sessionStorage.setItem('dz_active_user', JSON.stringify(active));
           localStorage.setItem('dz_active_user', JSON.stringify(active));
@@ -323,11 +323,7 @@ export default function App() {
             const upToDate = parsedUsers.find((u: User) => u.id === currentUser.id);
             if (upToDate && JSON.stringify(upToDate) !== JSON.stringify(currentUser)) {
               if (isUserInactive(upToDate)) {
-                setCurrentUser(null);
-                localStorage.removeItem('dz_active_user');
-                sessionStorage.removeItem('dz_active_user');
-                localStorage.removeItem('dz_session_token');
-                sessionStorage.removeItem('dz_session_token');
+                clearStoredSession();
                 return;
               }
               setCurrentUser(upToDate);
@@ -418,6 +414,13 @@ export default function App() {
   };
 
   const handleRecordApiError = (error: unknown) => {
+    if (error instanceof ApiError && error.status === 401) {
+      clearStoredSession();
+      alert(currentLang === 'zh'
+        ? '登入会话已过期或已失效。请重新登入后再保存。'
+        : 'Your sign-in session expired or became invalid. Please sign in again before saving.');
+      return;
+    }
     const message = error instanceof Error ? error.message : 'Record sync failed';
     alert(currentLang === 'zh'
       ? `培训记录同步失败：${message}`
@@ -465,6 +468,13 @@ export default function App() {
   };
 
   const handleItemApiError = (error: unknown) => {
+    if (error instanceof ApiError && error.status === 401) {
+      clearStoredSession();
+      alert(currentLang === 'zh'
+        ? '登入会话已过期或已失效。请重新登入后再保存。'
+        : 'Your sign-in session expired or became invalid. Please sign in again before saving.');
+      return;
+    }
     const message = error instanceof Error ? error.message : 'Item sync failed';
     alert(currentLang === 'zh' ? `资料同步失败：${message}` : `Data sync failed: ${message}`);
   };
