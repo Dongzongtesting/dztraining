@@ -27,10 +27,10 @@ interface AdminDashboardProps {
   auditLogs: AuditLog[];
   evaluationTemplates: EvaluationTemplate[];
   onSaveEvaluationTemplates: (templates: EvaluationTemplate[]) => void;
-  adminPassword: string;
-  onUpdateAdminPassword: (password: string) => void;
-  onAddStaffAccount: (newUser: User) => void;
-  onUpdateStaffAccount: (id: string, updatedUser: User) => void;
+  onUpdateAdminPassword: (currentPassword: string, password: string) => Promise<void>;
+  onAddStaffAccount: (newUser: User) => Promise<void>;
+  onUpdateStaffAccount: (id: string, updatedUser: User) => Promise<void>;
+  onSetStaffInactive: (id: string, isInactive: boolean) => Promise<void>;
   onDeleteStaffAccount: (id: string) => void;
   departments: string[];
   onAddDepartment: (name: string) => void;
@@ -51,10 +51,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   auditLogs,
   evaluationTemplates,
   onSaveEvaluationTemplates,
-  adminPassword,
   onUpdateAdminPassword,
   onAddStaffAccount,
   onUpdateStaffAccount,
+  onSetStaffInactive,
   onDeleteStaffAccount,
   departments,
   onAddDepartment,
@@ -111,8 +111,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [showConfigSuccess, setShowConfigSuccess] = useState(false);
 
   // Security credentials control states
-  const [passwordInput, setPasswordInput] = useState<string>(adminPassword);
-  const [showPasswordText, setShowPasswordText] = useState(false);
 
   // Advanced Change Password state variables
   const [currentPasswordConfirm, setCurrentPasswordConfirm] = useState<string>('');
@@ -125,7 +123,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [createEngName, setCreateEngName] = useState('');
   const [createChiName, setCreateChiName] = useState('');
   const [createEmail, setCreateEmail] = useState('');
-  const [createPassword, setCreatePassword] = useState('staff123');
+  const [createPassword, setCreatePassword] = useState('');
+  const [savingAccountIds, setSavingAccountIds] = useState<string[]>([]);
   const [createDept, setCreateDept] = useState(departments[0] || 'Information Technology Department (资讯处)');
   const [createPoints, setCreatePoints] = useState(10);
   const [createStaffNo, setCreateStaffNo] = useState('');
@@ -547,15 +546,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   // Handles updating the HR admin password setting
-  const handlePasswordChange = (e: React.FormEvent) => {
+  const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
     setPasswordChangeError(null);
     setPasswordChangeSuccess(false);
-
-    if (adminPassword && currentPasswordConfirm !== adminPassword) {
-      setPasswordChangeError(currentLang === 'zh' ? '※ 当前原密码验证错误，请重新确认！' : 'The current password entered is incorrect.');
-      return;
-    }
 
     if (!newAdminPassword.trim()) {
       setPasswordChangeError(currentLang === 'zh' ? '※ 新密码不能为空！' : 'New password cannot be empty.');
@@ -567,8 +561,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
 
-    onUpdateAdminPassword(newAdminPassword);
-    setPasswordInput(newAdminPassword);
+    try { await onUpdateAdminPassword(currentPasswordConfirm, newAdminPassword); }
+    catch (error) { setPasswordChangeError(error instanceof Error ? error.message : 'Password change failed.'); return; }
     setPasswordChangeSuccess(true);
     setCurrentPasswordConfirm('');
     setNewAdminPassword('');
@@ -580,7 +574,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   // Handles creating or updating a staff account
-  const handleCreateStaffUser = (e: React.FormEvent) => {
+  const handleCreateStaffUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreationError(null);
     setCreationSuccess(false);
@@ -601,7 +595,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
 
-    if (!createPassword || createPassword.length < 4) {
+    if ((!editingStaffId || createPassword) && createPassword.trim().length < 4) {
       setCreationError(currentLang === 'zh' ? '※ 访问密码过短，至少应包含4个字符！' : 'Password is too short. Minimum 4 characters.');
       return;
     }
@@ -628,19 +622,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         role: finalRole,
         department: (finalRole === 'hr_admin' || finalRole === 'hr_agent') ? undefined : createDept,
         targetPoints: (finalRole === 'hr_admin' || finalRole === 'hr_agent') ? undefined : (Number(createPoints) || 10),
-        password: createPassword.trim(),
+        ...(createPassword ? { password: createPassword.trim() } : {}),
         staffNo: createStaffNo.trim() || undefined,
         isInactive: createInactive
       };
 
-      onUpdateStaffAccount(editingStaffId, updatedUser);
+      try { await onUpdateStaffAccount(editingStaffId, updatedUser); }
+      catch (error) { setCreationError(error instanceof Error ? error.message : 'Account was not saved.'); return; }
       setEditingStaffId(null);
       
       // Clear form
       setCreateEngName('');
       setCreateChiName('');
       setCreateEmail('');
-      setCreatePassword('staff123');
+      setCreatePassword('');
       setCreatePoints(10);
       setCreateStaffNo('');
       setCreateRole('staff');
@@ -670,14 +665,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         isInactive: createInactive
       };
 
-      onAddStaffAccount(newUser);
+      try { await onAddStaffAccount(newUser); }
+      catch (error) { setCreationError(error instanceof Error ? error.message : 'Account was not saved.'); return; }
       setCreationSuccess(true);
       
       // Clear the form
       setCreateEngName('');
       setCreateChiName('');
       setCreateEmail('');
-      setCreatePassword('staff123');
+      setCreatePassword('');
       setCreatePoints(10);
       setCreateStaffNo('');
       setCreateRole('staff');
@@ -817,7 +813,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setBulkPreviewUsers(parsedUsers);
   };
 
-  const handleConfirmBulkImport = () => {
+  const handleConfirmBulkImport = async () => {
     setBulkImportError(null);
     setBulkImportSuccessMsg(null);
 
@@ -829,11 +825,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     let successCount = 0;
     let skippedCount = 0;
 
-    bulkPreviewUsers.forEach((previewUsr) => {
+    for (const previewUsr of bulkPreviewUsers) {
       const emailExists = users.some(u => u.email.trim().toLowerCase() === previewUsr.email.trim().toLowerCase());
       if (emailExists) {
         skippedCount++;
-        return;
+        continue;
       }
 
       const newUser: User = {
@@ -848,9 +844,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         staffNo: previewUsr.staffNo || undefined
       };
 
-      onAddStaffAccount(newUser);
-      successCount++;
-    });
+      try { await onAddStaffAccount(newUser); successCount++; }
+      catch (error) {
+        setBulkImportError(`${successCount} saved. Import stopped: ${error instanceof Error ? error.message : 'Save failed.'}`);
+        return;
+      }
+    }
 
     if (successCount > 0) {
       const msgZh = `✓ 成功批量导入并激活 ${successCount} 个新职员账号！` + (skippedCount > 0 ? `另外已自动跳过 ${skippedCount} 个系统中已注册的相同邮箱。` : '');
@@ -901,7 +900,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setCreateEngName(profile.name);
     setCreateChiName(profile.chineseName);
     setCreateEmail(profile.email);
-    setCreatePassword(profile.password || 'staff123');
+    setCreatePassword('');
     setCreateDept(profile.department || departments[0] || '');
     setCreatePoints(profile.targetPoints || 10);
     setCreateStaffNo(profile.staffNo || '');
@@ -916,7 +915,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setCreateEngName('');
     setCreateChiName('');
     setCreateEmail('');
-    setCreatePassword('staff123');
+    setCreatePassword('');
     setCreateDept(departments[0] || '');
     setCreatePoints(10);
     setCreateStaffNo('');
@@ -950,7 +949,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const handleToggleStaffInactive = (profile: User, isInactive: boolean) => {
+  const handleToggleStaffInactive = async (profile: User, isInactive: boolean) => {
     setCreationError(null);
     setCreationSuccess(false);
 
@@ -959,10 +958,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
 
-    onUpdateStaffAccount(profile.id, {
-      ...profile,
-      isInactive,
-    });
+    if (savingAccountIds.includes(profile.id)) return;
+    setSavingAccountIds(ids => [...ids, profile.id]);
+    try {
+      await onSetStaffInactive(profile.id, isInactive);
+      if (editingStaffId === profile.id) setCreateInactive(isInactive);
+    } catch (error) {
+      setCreationError(currentLang === 'zh'
+        ? `未确认保存，请重新加载后再试：${error instanceof Error ? error.message : ''}`
+        : `Save was not confirmed. Reload before retrying: ${error instanceof Error ? error.message : ''}`);
+    } finally { setSavingAccountIds(ids => ids.filter(id => id !== profile.id)); }
   };
 
   // Handles adding or editing a department
@@ -2692,7 +2697,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   required
                   value={currentPasswordConfirm}
                   onChange={(e) => setCurrentPasswordConfirm(e.target.value)}
-                  placeholder={currentLang === 'zh' ? '请输入当前密码以授权修改 (默认: admin123)' : 'Enter current password (default: admin123)'}
+                  placeholder={currentLang === 'zh' ? '请输入当前密码以授权修改' : 'Enter your current password'}
                   className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-xl px-4 py-3 text-sm focus:bg-white focus:ring-2 focus:ring-blue-600 focus:outline-hidden font-mono"
                 />
               </div>
@@ -2756,7 +2761,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
             <div className="border-t border-slate-100 pt-4 flex justify-between items-center">
               <span className="text-[11px] text-slate-400 italic">
-                {currentLang === 'zh' ? '密码采用 React 本地隔离。' : 'Secured via isolated safe ledger.'}
+                {currentLang === 'zh' ? '密码由服务器验证，不会显示已保存的密码。' : 'Passwords are checked on the server. Saved passwords are never displayed.'}
               </span>
               <button
                 type="submit"
@@ -2889,15 +2894,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     {editingStaffId ? (currentLang === 'zh' ? '修改登录密码 (Login Password)' : 'Update Password') : (currentLang === 'zh' ? '设定初始登录密码 (Login Password)' : 'Login Password Assignment')} <span className="text-rose-500">*</span>
                   </label>
                   <input
-                    type="text"
-                    required
-                    placeholder="e.g. staff123"
+                    type="password"
+                    required={!editingStaffId}
+                    autoComplete="new-password"
+                    placeholder={editingStaffId ? (currentLang === 'zh' ? '留空保留原密码' : 'Leave blank to keep the password') : (currentLang === 'zh' ? '输入初始密码' : 'Enter an initial password')}
                     value={createPassword}
                     onChange={(e) => setCreatePassword(e.target.value)}
                     className="w-full bg-slate-50 text-slate-800 border border-slate-200 rounded-xl px-4 py-3 text-sm focus:bg-white focus:ring-2 focus:ring-blue-600 focus:outline-hidden font-mono"
                   />
                   <span className="text-[10px] text-slate-400 block">
-                    {currentLang === 'zh' ? '※ 可以自由定制该账号的系统登录连接密码' : 'Set custom safe login string.'}
+                    {currentLang === 'zh' ? '修改资料时留空即可保留原密码。' : 'Leave blank when editing to keep the existing password.'}
                   </span>
                 </div>
 
@@ -3238,7 +3244,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </td>
                           <td className="py-3 px-2">
                             <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded border text-slate-600 font-semibold text-[10px]">
-                              {profile.password || 'staff123'}
+                              {currentLang === 'zh' ? '不显示' : 'Not displayed'}
                             </span>
                           </td>
                           <td className="py-3 px-2">
@@ -3247,7 +3253,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 type="checkbox"
                                 checked={isUserInactive(profile)}
                                 onChange={(event) => handleToggleStaffInactive(profile, event.target.checked)}
-                                disabled={profile.id === currentUser.id}
+                                disabled={profile.id === currentUser.id || savingAccountIds.includes(profile.id)}
+                                aria-label={'Inactive: ' + profile.email}
                                 className="rounded border-slate-300 text-rose-600 focus:ring-rose-500 disabled:cursor-not-allowed disabled:opacity-40"
                               />
                               <span className={`rounded-full px-2 py-0.5 ${isUserInactive(profile) ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}`}>
@@ -3317,7 +3324,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               type="checkbox"
                               checked={isUserInactive(profile)}
                               onChange={(event) => handleToggleStaffInactive(profile, event.target.checked)}
-                              disabled={profile.id === currentUser.id}
+                              disabled={profile.id === currentUser.id || savingAccountIds.includes(profile.id)}
+                              aria-label={'Inactive: ' + profile.email}
                               className="rounded border-slate-300 text-rose-600 focus:ring-rose-500 disabled:cursor-not-allowed disabled:opacity-40"
                             />
                             <span className={`rounded-full px-2 py-0.5 ${isUserInactive(profile) ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}`}>
@@ -3342,7 +3350,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </div>
                         <div>
                           <span className="text-slate-400 text-[9px] uppercase font-bold block mb-0.5">{currentLang === 'zh' ? '密码验证' : 'Access Key'}</span>
-                          <span className="font-mono bg-slate-55 px-1.5 py-0.2 rounded border text-slate-700 block w-fit">{profile.password || 'staff123'}</span>
+                          <span className="font-mono bg-slate-55 px-1.5 py-0.2 rounded border text-slate-700 block w-fit">{currentLang === 'zh' ? '不显示' : 'Not displayed'}</span>
                         </div>
                         <div>
                           <span className="text-slate-400 text-[9px] uppercase font-bold block mb-0.5">{currentLang === 'zh' ? '考核目标' : 'Goal Line'}</span>

@@ -1,6 +1,7 @@
 import { requireSession } from '../shared/auth';
 import { ITEM_RESOURCES, TABLES } from '../shared/database';
 import { json } from '../shared/http';
+import { publicUser } from '../shared/public-user';
 import { canPatchItemResource, canStaffPatchAnnouncement, canWriteItemResource } from '../shared/permissions';
 import type { Env, ItemResource } from '../shared/types';
 
@@ -11,6 +12,7 @@ export async function handleItemResource(request: Request, env: Env, resource: I
   const collectionName = ITEM_RESOURCES[resource];
   const table = TABLES[collectionName];
   const id = path[1] ? decodeURIComponent(path[1]) : '';
+  const responseItem = (item: Record<string, unknown>) => resource === 'users' ? publicUser(item) : item;
 
   if (request.method === 'POST' && !id) {
     const item = await request.json() as Record<string, unknown>;
@@ -24,7 +26,7 @@ export async function handleItemResource(request: Request, env: Env, resource: I
        ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = CURRENT_TIMESTAMP, version = ${table}.version + 1`,
     ).bind(String(item.id), JSON.stringify(payload)).run();
     const saved = await env.DB.prepare(`SELECT payload, version FROM ${table} WHERE id = ?`).bind(String(item.id)).first() as { payload: string; version: number } | null;
-    return json({ ok: true, item: { ...JSON.parse(saved?.payload || '{}'), version: saved?.version || 1 } }, 201);
+    return json({ ok: true, item: responseItem({ ...JSON.parse(saved?.payload || '{}'), version: saved?.version || 1 }) }, 201);
   }
 
   if (!id) return json({ error: 'Missing item id' }, 400);
@@ -35,6 +37,12 @@ export async function handleItemResource(request: Request, env: Env, resource: I
 
   if (request.method === 'PATCH') {
     const body = await request.json() as { patch?: Record<string, unknown>; expectedVersion?: number };
+    if (resource === 'users') {
+      // An empty password means keep the server-side credential unchanged.
+      if (body.patch?.password === '' || body.patch?.password === undefined) delete body.patch?.password;
+      if (body.patch?.isInactive !== undefined && typeof body.patch.isInactive !== 'boolean') return json({ error: 'Inactive status must be true or false.' }, 400);
+      if (body.patch?.isInactive === true && String(existingItem.email).toLowerCase() === session.email.toLowerCase()) return json({ error: 'You cannot deactivate your own account.' }, 400);
+    }
     if (body.expectedVersion !== undefined && Number(body.expectedVersion) !== Number(existing.version)) {
       return json({ error: 'Item was updated by another user. Please reload before saving.', currentVersion: existing.version }, 409);
     }
@@ -55,7 +63,7 @@ export async function handleItemResource(request: Request, env: Env, resource: I
       `UPDATE ${table} SET payload = ?, updated_at = CURRENT_TIMESTAMP, version = version + 1 WHERE id = ?`,
     ).bind(JSON.stringify(nextItem), id).run();
     const saved = await env.DB.prepare(`SELECT payload, version FROM ${table} WHERE id = ?`).bind(id).first() as { payload: string; version: number } | null;
-    return json({ ok: true, item: { ...JSON.parse(saved?.payload || '{}'), version: saved?.version || nextItem.version } });
+    return json({ ok: true, item: responseItem({ ...JSON.parse(saved?.payload || '{}'), version: saved?.version || nextItem.version }) });
   }
 
   if (request.method === 'DELETE') {

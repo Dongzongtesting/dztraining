@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Navbar } from './components/Navbar';
 import { StaffDashboard } from './components/StaffDashboard';
 import { AdminDashboard } from './components/AdminDashboard';
@@ -8,6 +8,8 @@ import { ReportsManager } from './components/ReportsManager';
 import { Login } from './components/Login';
 import { ApiError, announcementApi, authenticateUser, createRemoteRecord, deleteRemoteRecord, evaluationResponseApi, evaluationTemplateApi, fetchAppState, patchRemoteRecord, saveRemoteCollection, sendMandatoryAnnouncementEmail, type RemoteCollection, userApi } from './lib/api';
 import { getUserDisplayName } from './utils/displayName';
+import { clearCachedAccountData, clearSessionStorage, getSessionToken, SESSION_INVALID_EVENT } from './lib/session';
+import { changeAdminPassword, type AppState } from './lib/api';
 import { isUserInactive } from './utils/users';
 import { createAuditLog, prependAuditLog } from './services/auditService';
 import { applyRecordVerification, stampRecordUpdate } from './services/recordService';
@@ -20,8 +22,7 @@ import {
 } from './types';
 
 import { 
-  INITIAL_USERS, INITIAL_RECORDS, INITIAL_ANNOUNCEMENTS, 
-  INITIAL_POLICIES, INITIAL_POI_RULES, DEPARTMENTS
+  INITIAL_POI_RULES, DEPARTMENTS
 } from './initialData';
 
 import { 
@@ -40,7 +41,6 @@ const REMOTE_STATE_KEYS: Record<string, RemoteCollection> = {
   dz_notifications: 'notifications',
   dz_evaluation_templates: 'evaluationTemplates',
   dz_evaluation_responses: 'evaluationResponses',
-  dz_admin_password: 'adminPassword',
 };
 
 const normalizeDepartments = (items: unknown): string[] => {
@@ -77,11 +77,12 @@ export default function App() {
   // Locale Languages and impersonator active user states
   const [currentLang, setLang] = useState<Language>('zh'); // Bilingual Chinese default for Dong Zong
   const [currentUser, setCurrentUser] = useState<User | null>(null); // Start on Login Gate
-  const [users, setUsers] = useState<User[]>(INITIAL_USERS);
+  const [users, setUsers] = useState<User[]>([]);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const pendingUserWrites = useRef(new Set<string>());
   const [departments, setDepartments] = useState<string[]>([]);
 
   // Security and access gates state values
-  const [adminPassword, setAdminPassword] = useState<string>('admin123');
   const [pendingSwitchUser, setPendingSwitchUser] = useState<User | null>(null);
   const [enteredGatePassword, setEnteredGatePassword] = useState<string>('');
   const [gateError, setGateError] = useState<string | null>(null);
@@ -100,211 +101,58 @@ export default function App() {
   const [activeNav, setActiveNav] = useState<'dashboard' | 'announcements' | 'policy' | 'reports'>('dashboard');
 
   const clearStoredSession = () => {
-    clearStoredSession();
+    clearSessionStorage();
+    setCurrentUser(null);
+    setUsers([]);
+    setRecords([]);
+    setAnnouncements([]);
+    setAuditLogs([]);
+    setNotifications([]);
+    setEvaluationResponses([]);
+    setPendingSwitchUser(null);
+    setEnteredGatePassword('');
+    setActiveNav('dashboard');
   };
 
-  // Load from LocalStorage or fallback to INITIALS on Mount
+  const applyServerState = (remote: AppState) => {
+    if (!remote.currentUser || isUserInactive(remote.currentUser)) throw new Error('Please sign in again.');
+    setUsers(remote.users);
+    setRecords(remote.records);
+    setAnnouncements(remote.announcements);
+    setPolicies(remote.policies);
+    setDepartments(normalizeDepartments(remote.departments));
+    setPointRule(remote.pointRule || INITIAL_POI_RULES);
+    setAuditLogs(remote.logs);
+    setNotifications(remote.notifications);
+    setEvaluationTemplates(remote.evaluationTemplates || DEFAULT_EVALUATION_TEMPLATES);
+    setEvaluationResponses(remote.evaluationResponses || []);
+    setCurrentUser(remote.currentUser);
+    setAuthNotice(null);
+    localStorage.setItem('dz_users', JSON.stringify(remote.users));
+    sessionStorage.setItem('dz_active_user', JSON.stringify(remote.currentUser));
+  };
+
   useEffect(() => {
-    try {
-      const cachedRecords = localStorage.getItem('dz_records');
-      const cachedAnnouncements = localStorage.getItem('dz_announcements');
-      const cachedPolicies = localStorage.getItem('dz_policies');
-      const cachedRule = localStorage.getItem('dz_rule');
-      const cachedLogs = localStorage.getItem('dz_logs');
-      const cachedPassword = localStorage.getItem('dz_admin_password');
-      const cachedUsers = localStorage.getItem('dz_users');
-      const cachedEvaluationTemplates = localStorage.getItem('dz_evaluation_templates');
-      const cachedEvaluationResponses = localStorage.getItem('dz_evaluation_responses');
-      const cachedActiveUser = sessionStorage.getItem('dz_active_user') || localStorage.getItem('dz_active_user');
-
-      if (cachedRecords) setRecords(JSON.parse(cachedRecords));
-      else setRecords(INITIAL_RECORDS);
-
-      if (cachedAnnouncements) setAnnouncements(JSON.parse(cachedAnnouncements));
-      else setAnnouncements(INITIAL_ANNOUNCEMENTS);
-
-      if (cachedPolicies) setPolicies(JSON.parse(cachedPolicies));
-      else setPolicies(INITIAL_POLICIES);
-
-      if (cachedRule) setPointRule(JSON.parse(cachedRule));
-      else setPointRule(INITIAL_POI_RULES);
-
-      if (cachedLogs) setAuditLogs(JSON.parse(cachedLogs));
-      else setAuditLogs([]);
-
-      const cachedNotifications = localStorage.getItem('dz_notifications');
-      if (cachedNotifications) setNotifications(JSON.parse(cachedNotifications));
-      else setNotifications([]);
-
-      if (cachedEvaluationTemplates) setEvaluationTemplates(JSON.parse(cachedEvaluationTemplates));
-      else {
-        setEvaluationTemplates(DEFAULT_EVALUATION_TEMPLATES);
-        localStorage.setItem('dz_evaluation_templates', JSON.stringify(DEFAULT_EVALUATION_TEMPLATES));
-      }
-
-      if (cachedEvaluationResponses) setEvaluationResponses(JSON.parse(cachedEvaluationResponses));
-      else setEvaluationResponses([]);
-
-      if (cachedPassword) setAdminPassword(cachedPassword);
-      else setAdminPassword('admin123');
-
-      let finalUsers: User[] = [];
-      if (cachedUsers) {
-        const parsed: User[] = JSON.parse(cachedUsers);
-        // Map legacy role 'hr' -> 'hr_admin' or correct details
-        const corrected = parsed.map(u => {
-          let updated = { ...u };
-          // If the role is the obsolete 'hr' string, upgrade to hr_admin
-          if (updated.role === 'hr' as any) {
-            updated.role = 'hr_admin';
-          }
-          if (updated.id === 'hr-1') {
-            updated.role = 'hr_admin';
-            updated.name = 'HR Admin';
-            updated.chineseName = '人事处处长';
-            updated.email = 'ymlow@dongzong.my';
-            updated.password = 'admin123';
-          }
-          return updated;
-        });
-
-        // Ensure all INITIAL_USERS are present (including new hr-2 agent/validator)
-        INITIAL_USERS.forEach(initU => {
-          if (!corrected.some(u => u.id === initU.id)) {
-            corrected.push(initU);
-          }
-        });
-
-        finalUsers = corrected;
-        setUsers(corrected);
-        localStorage.setItem('dz_users', JSON.stringify(corrected));
-      } else {
-        finalUsers = INITIAL_USERS;
-        setUsers(INITIAL_USERS);
-      }
-
-      const cachedDepts = localStorage.getItem('dz_departments');
-      const parsedCachedDepts = cachedDepts ? normalizeDepartments(JSON.parse(cachedDepts)) : DEPARTMENTS;
-      if (cachedDepts) {
-        setDepartments(parsedCachedDepts);
-        localStorage.setItem('dz_departments', JSON.stringify(parsedCachedDepts));
-      }
-      else {
-        setDepartments(DEPARTMENTS);
-        localStorage.setItem('dz_departments', JSON.stringify(DEPARTMENTS));
-      }
-
-      if (cachedActiveUser) {
-        let active = JSON.parse(cachedActiveUser);
-        // Correct the active user details
-        if (active.role === 'hr' as any) {
-          active.role = 'hr_admin';
-        }
-        if (active.id === 'hr-1') {
-          active.role = 'hr_admin';
-          active.name = 'HR Admin';
-          active.chineseName = '人事处处长';
-          active.email = 'ymlow@dongzong.my';
-        } else if (active.id === 'hr-2') {
-          active.role = 'hr_agent';
-          active.name = 'HR Agent - Chan';
-          active.chineseName = '曾德华';
-          active.email = 'dhchan@dongzong.my';
-        }
-
-        // Align active session details with the migrated user registry record
-        const matchingDbUser = finalUsers.find(u => u.id === active.id);
-        if (matchingDbUser) {
-          active = { ...matchingDbUser };
-        }
-
-        if (isUserInactive(active)) {
+    let cancelled = false;
+    const onInvalidSession = () => {
+      clearStoredSession();
+      setAuthNotice('登入会话已失效，请重新登入。 Your session is no longer valid. Please sign in again.');
+    };
+    window.addEventListener(SESSION_INVALID_EVENT, onInvalidSession);
+    // Discard passwords and unconfirmed changes cached by older versions.
+    clearCachedAccountData();
+    const token = getSessionToken();
+    if (token) {
+      void fetchAppState().then(remote => {
+        if (!cancelled && getSessionToken() === token) applyServerState(remote);
+      }).catch(() => {
+        if (!cancelled && (!getSessionToken() || getSessionToken() === token)) {
           clearStoredSession();
-        } else {
-          sessionStorage.setItem('dz_active_user', JSON.stringify(active));
-          localStorage.setItem('dz_active_user', JSON.stringify(active));
-          setCurrentUser(active);
+          setAuthNotice('请重新登入以加载已保存的资料。 Please sign in to reload saved data.');
         }
-      } else {
-        setCurrentUser(null);
-      }
-
-      const bootstrapState = {
-        users: finalUsers,
-        records: cachedRecords ? JSON.parse(cachedRecords) : INITIAL_RECORDS,
-        announcements: cachedAnnouncements ? JSON.parse(cachedAnnouncements) : INITIAL_ANNOUNCEMENTS,
-        policies: cachedPolicies ? JSON.parse(cachedPolicies) : INITIAL_POLICIES,
-        departments: parsedCachedDepts,
-        pointRule: cachedRule ? JSON.parse(cachedRule) : INITIAL_POI_RULES,
-        logs: cachedLogs ? JSON.parse(cachedLogs) : [],
-        notifications: cachedNotifications ? JSON.parse(cachedNotifications) : [],
-        evaluationTemplates: cachedEvaluationTemplates ? JSON.parse(cachedEvaluationTemplates) : DEFAULT_EVALUATION_TEMPLATES,
-        evaluationResponses: cachedEvaluationResponses ? JSON.parse(cachedEvaluationResponses) : [],
-        adminPassword: cachedPassword ? JSON.parse(cachedPassword) : 'admin123',
-      };
-
-      void fetchAppState()
-        .then(async (remote) => {
-          if (!remote.initialized) {
-            await Promise.all(
-              Object.entries(bootstrapState).map(([name, value]) =>
-                saveRemoteCollection(name as RemoteCollection, value),
-              ),
-            );
-            return;
-          }
-
-          setUsers(remote.users);
-          setRecords(remote.records);
-          setAnnouncements(remote.announcements);
-          setPolicies(remote.policies);
-          const remoteDepartments = normalizeDepartments(remote.departments);
-          setDepartments(remoteDepartments);
-          setPointRule(remote.pointRule || INITIAL_POI_RULES);
-          setAuditLogs(remote.logs);
-          setNotifications(remote.notifications);
-          const remoteEvaluationTemplates = remote.evaluationTemplates?.length ? remote.evaluationTemplates : DEFAULT_EVALUATION_TEMPLATES;
-          setEvaluationTemplates(remoteEvaluationTemplates);
-          setEvaluationResponses(remote.evaluationResponses || []);
-          setAdminPassword(remote.adminPassword || 'admin123');
-
-          localStorage.setItem('dz_users', JSON.stringify(remote.users));
-          localStorage.setItem('dz_records', JSON.stringify(remote.records));
-          localStorage.setItem('dz_announcements', JSON.stringify(remote.announcements));
-          localStorage.setItem('dz_policies', JSON.stringify(remote.policies));
-          localStorage.setItem('dz_departments', JSON.stringify(remoteDepartments));
-          localStorage.setItem('dz_rule', JSON.stringify(remote.pointRule || INITIAL_POI_RULES));
-          localStorage.setItem('dz_logs', JSON.stringify(remote.logs));
-          localStorage.setItem('dz_notifications', JSON.stringify(remote.notifications));
-          localStorage.setItem('dz_evaluation_templates', JSON.stringify(remoteEvaluationTemplates));
-          localStorage.setItem('dz_evaluation_responses', JSON.stringify(remote.evaluationResponses || []));
-          localStorage.setItem('dz_admin_password', JSON.stringify(remote.adminPassword || 'admin123'));
-
-          if (!remote.evaluationTemplates?.length) {
-            await saveRemoteCollection('evaluationTemplates', DEFAULT_EVALUATION_TEMPLATES);
-          }
-          if (!remote.evaluationResponses) {
-            await saveRemoteCollection('evaluationResponses', []);
-          }
-        })
-        .catch((error) => {
-          console.warn('Cloud data is unavailable; continuing with the local cache.', error);
-        });
-    } catch (e) {
-      console.warn("Could not load stored data:", e);
-      // fallback
-      setRecords(INITIAL_RECORDS);
-      setAnnouncements(INITIAL_ANNOUNCEMENTS);
-      setPolicies(INITIAL_POLICIES);
-      setPointRule(INITIAL_POI_RULES);
-      setDepartments(DEPARTMENTS);
-      setAuditLogs([]);
-      setEvaluationTemplates(DEFAULT_EVALUATION_TEMPLATES);
-      setEvaluationResponses([]);
-      setAdminPassword('admin123');
-      setUsers(INITIAL_USERS);
-      setCurrentUser(null);
+      });
     }
+    return () => { cancelled = true; window.removeEventListener(SESSION_INVALID_EVENT, onInvalidSession); };
   }, []);
 
   // Listen for storage events to synchronize database state in real-time across concurrent browser tabs
@@ -355,8 +203,8 @@ export default function App() {
         else if (e.key === 'dz_evaluation_responses' && e.newValue) {
           setEvaluationResponses(JSON.parse(e.newValue));
         }
-        else if (e.key === 'dz_admin_password' && e.newValue) {
-          setAdminPassword(e.newValue);
+        else if (e.key === 'dz_session_token' && !e.newValue) {
+          clearStoredSession();
         }
       } catch (err) {
         console.warn("Storage sync failed:", err);
@@ -415,8 +263,8 @@ export default function App() {
 
   const handleRecordApiError = (error: unknown) => {
     if (error instanceof ApiError && error.status === 401) {
-      clearStoredSession();
-      alert(currentLang === 'zh'
+      // The API invalidates only the session that made the failed request.
+      if (!getSessionToken()) alert(currentLang === 'zh'
         ? '登入会话已过期或已失效。请重新登入后再保存。'
         : 'Your sign-in session expired or became invalid. Please sign in again before saving.');
       return;
@@ -469,8 +317,7 @@ export default function App() {
 
   const handleItemApiError = (error: unknown) => {
     if (error instanceof ApiError && error.status === 401) {
-      clearStoredSession();
-      alert(currentLang === 'zh'
+      if (!getSessionToken()) alert(currentLang === 'zh'
         ? '登入会话已过期或已失效。请重新登入后再保存。'
         : 'Your sign-in session expired or became invalid. Please sign in again before saving.');
       return;
@@ -496,103 +343,51 @@ export default function App() {
     saveState('dz_logs', updatedLogs);
   };
 
-  // Switcher callback for testing multiple profiles
+  // Every identity switch requires server authentication for the selected account.
   const handleChangeUser = (userId: string) => {
-    const selectedUser = users.find(u => u.id === userId);
-    if (selectedUser) {
-      if (selectedUser.role === 'hr_admin' || selectedUser.role === 'hr_agent') {
-        if (currentUser && currentUser.id === selectedUser.id) return;
-        setPendingSwitchUser(selectedUser);
-        setEnteredGatePassword('');
-        setGateError(null);
-      } else {
-        setCurrentUser(selectedUser);
-        saveState('dz_active_user', selectedUser);
-        if (activeNav === 'reports') {
-          setActiveNav('dashboard');
-        }
-      }
-    }
+    const selectedUser = users.find(user => user.id === userId && !isUserInactive(user));
+    if (!selectedUser || selectedUser.id === currentUser?.id) return;
+    setPendingSwitchUser(selectedUser);
+    setEnteredGatePassword('');
+    setGateError(null);
   };
 
   const handleVerifyGatePassword = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (enteredGatePassword === adminPassword) {
-      if (pendingSwitchUser) {
-        try {
-          const session = await authenticateUser(pendingSwitchUser.email, enteredGatePassword);
-          sessionStorage.setItem('dz_session_token', session.token);
-          localStorage.setItem('dz_session_token', session.token);
-          setCurrentUser(session.user);
-          saveState('dz_active_user', session.user);
-          setPendingSwitchUser(null);
-          setEnteredGatePassword('');
-          setGateError(null);
-        } catch (error) {
-          setGateError(error instanceof Error ? error.message : currentLang === 'zh' ? '无法建立安全登入会话。' : 'Unable to create a secure login session.');
-        }
-      }
-    } else {
-      setGateError(currentLang === 'zh' ? '※ 管理员验证密码不正确，请重试或向人事主管查询！' : 'Invalid administrator passcode. Please try again or consult with your unit head.');
-    }
+    e?.preventDefault();
+    if (!pendingSwitchUser) return;
+    try {
+      const session = await authenticateUser(pendingSwitchUser.email, enteredGatePassword);
+      await handleLogin(session.user, session.token);
+      setPendingSwitchUser(null);
+      setEnteredGatePassword('');
+      setGateError(null);
+    } catch (error) { setGateError(error instanceof Error ? error.message : 'Unable to sign in.'); }
   };
 
-  const handleUpdateAdminPassword = (newPass: string) => {
-    setAdminPassword(newPass);
-    saveState('dz_admin_password', newPass);
+  const handleUpdateAdminPassword = async (currentPassword: string, newPassword: string) => {
+    await changeAdminPassword(currentPassword, newPassword);
   };
 
-  const handleLogin = (user: User, token?: string) => {
-    if (token) {
-      sessionStorage.setItem('dz_session_token', token);
-      localStorage.setItem('dz_session_token', token);
+  const handleLogin = async (_user: User, token?: string) => {
+    if (!token) throw new Error('A secure login session is required.');
+    clearCachedAccountData();
+    sessionStorage.setItem('dz_session_token', token);
+    localStorage.setItem('dz_session_token', token);
+    try {
+      const remote = await fetchAppState();
+      if (getSessionToken() !== token) return;
+      applyServerState(remote);
+      setActiveNav('dashboard');
+      const actor = remote.currentUser!;
+      const loginLog = createAuditLog({ recordId: 'AUTH', recordTitle: 'User Login', staffName: actor.name,
+        action: 'Login', remarks: actor.role.toUpperCase() + ' account signed in.' }, actor);
+      const logs = prependAuditLog(remote.logs, loginLog);
+      setAuditLogs(logs);
+      saveState('dz_logs', logs);
+    } catch (error) {
+      if (!getSessionToken() || getSessionToken() === token) clearStoredSession();
+      throw error;
     }
-    setCurrentUser(user);
-    saveState('dz_active_user', user);
-    appendAuditLog({
-      recordId: 'AUTH',
-      recordTitle: 'User Login',
-      staffName: user.name,
-      action: 'Login',
-      actorName: user.name,
-      actorRole: user.role,
-      actorEmail: user.email,
-      remarks: `${user.role.toUpperCase()} account signed in.`
-    }, user);
-
-    void fetchAppState()
-      .then((remote) => {
-        if (!remote.initialized) return;
-        const remoteDepartments = normalizeDepartments(remote.departments);
-        const remoteEvaluationTemplates = remote.evaluationTemplates?.length ? remote.evaluationTemplates : DEFAULT_EVALUATION_TEMPLATES;
-
-        setUsers(remote.users);
-        setRecords(remote.records);
-        setAnnouncements(remote.announcements);
-        setPolicies(remote.policies);
-        setDepartments(remoteDepartments);
-        setPointRule(remote.pointRule || INITIAL_POI_RULES);
-        setAuditLogs(remote.logs);
-        setNotifications(remote.notifications);
-        setEvaluationTemplates(remoteEvaluationTemplates);
-        setEvaluationResponses(remote.evaluationResponses || []);
-        setAdminPassword(remote.adminPassword || 'admin123');
-
-        localStorage.setItem('dz_users', JSON.stringify(remote.users));
-        localStorage.setItem('dz_records', JSON.stringify(remote.records));
-        localStorage.setItem('dz_announcements', JSON.stringify(remote.announcements));
-        localStorage.setItem('dz_policies', JSON.stringify(remote.policies));
-        localStorage.setItem('dz_departments', JSON.stringify(remoteDepartments));
-        localStorage.setItem('dz_rule', JSON.stringify(remote.pointRule || INITIAL_POI_RULES));
-        localStorage.setItem('dz_logs', JSON.stringify(remote.logs));
-        localStorage.setItem('dz_notifications', JSON.stringify(remote.notifications));
-        localStorage.setItem('dz_evaluation_templates', JSON.stringify(remoteEvaluationTemplates));
-        localStorage.setItem('dz_evaluation_responses', JSON.stringify(remote.evaluationResponses || []));
-        localStorage.setItem('dz_admin_password', JSON.stringify(remote.adminPassword || 'admin123'));
-      })
-      .catch((error) => {
-        console.warn('Cloud data refresh after login failed; continuing with local cache.', error);
-      });
   };
 
   const handleLogout = () => {
@@ -605,58 +400,59 @@ export default function App() {
         remarks: `${currentUser.role.toUpperCase()} account signed out.`
       });
     }
-    setCurrentUser(null);
-    localStorage.removeItem('dz_active_user');
-    sessionStorage.removeItem('dz_active_user');
-    localStorage.removeItem('dz_session_token');
-    sessionStorage.removeItem('dz_session_token');
+    clearStoredSession();
   };
 
-  const handleAddStaffAccount = (newUser: User) => {
-    const updatedUsers = [...users, newUser];
-    cacheUsersLocally(updatedUsers);
-    void userApi.create(newUser).then(({ item }) => upsertCachedUser(item)).catch(handleItemApiError);
-    appendAuditLog({
-      recordId: newUser.id,
-      recordTitle: `Created account: ${newUser.email}`,
-      staffName: newUser.name,
-      action: 'Manage Account',
-      remarks: `Account created with role ${newUser.role}.`
-    });
+  const persistUser = async (id: string, operation: () => Promise<{ item: User }>, action: string) => {
+    if (pendingUserWrites.current.has(id)) throw new Error('This account is already being saved.');
+    pendingUserWrites.current.add(id);
+    const token = getSessionToken();
+    try {
+      const { item } = await operation();
+      if (getSessionToken() !== token) throw new Error('Your session changed. Please reload.');
+      upsertCachedUser(item);
+      if (currentUser?.id === id) {
+        setCurrentUser(item);
+        saveState('dz_active_user', item);
+      }
+      appendAuditLog({ recordId: id, recordTitle: action + ': ' + item.email, staffName: item.name,
+        action: 'Manage Account', remarks: action + '. Status: ' + (item.isInactive ? 'Inactive' : 'Active') });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        const remote = await fetchAppState();
+        if (getSessionToken() === token) applyServerState(remote);
+      }
+      throw error;
+    } finally { pendingUserWrites.current.delete(id); }
   };
+
+  const handleAddStaffAccount = (newUser: User) =>
+    persistUser(newUser.id, () => userApi.create(newUser), 'Created account');
 
   const handleUpdateStaffAccount = (id: string, updatedUser: User) => {
-    const oldUser = users.find(user => user.id === id);
-    const updated = users.map(u => u.id === id ? updatedUser : u);
-    cacheUsersLocally(updated);
-    void userApi.patch(id, updatedUser, oldUser?.version).then(({ item }) => upsertCachedUser(item)).catch(handleItemApiError);
-    appendAuditLog({
-      recordId: id,
-      recordTitle: `Updated account: ${updatedUser.email}`,
-      staffName: updatedUser.name,
-      action: 'Manage Account',
-      remarks: `Account profile updated. Role: ${updatedUser.role}.`
-    });
-
-    // If current logged-in user is updated, refresh their state
-    if (currentUser && currentUser.id === id) {
-      setCurrentUser(updatedUser);
-      saveState('dz_active_user', updatedUser);
-    }
+    const existing = users.find(user => user.id === id);
+    return persistUser(id, () => userApi.patch(id, updatedUser, existing?.version), 'Updated account');
   };
 
-  const handleDeleteStaffAccount = (id: string) => {
-    const deletedUser = users.find(u => u.id === id);
-    const updated = users.filter(u => u.id !== id);
-    cacheUsersLocally(updated);
-    void userApi.delete(id, deletedUser?.version).catch(handleItemApiError);
-    appendAuditLog({
-      recordId: id,
-      recordTitle: `Deleted account: ${deletedUser?.email || id}`,
-      staffName: deletedUser?.name || 'Unknown account',
-      action: 'Manage Account',
-      remarks: 'Account removed from active user registry.'
-    });
+  const handleSetStaffInactive = (id: string, isInactive: boolean) => {
+    const existing = users.find(user => user.id === id);
+    return persistUser(id, () => userApi.patch(id, { isInactive }, existing?.version), 'Changed account status');
+  };
+
+  const handleDeleteStaffAccount = async (id: string) => {
+    const existing = users.find(user => user.id === id);
+    const token = getSessionToken();
+    try {
+      await userApi.delete(id, existing?.version);
+      if (getSessionToken() !== token) return;
+      setUsers(current => {
+        const saved = current.filter(user => user.id !== id);
+        localStorage.setItem('dz_users', JSON.stringify(saved));
+        return saved;
+      });
+      appendAuditLog({ recordId: id, recordTitle: 'Deleted account: ' + (existing?.email || id),
+        staffName: existing?.name || 'Unknown account', action: 'Manage Account', remarks: 'Account removed from the user registry.' });
+    } catch (error) { handleItemApiError(error); }
   };
 
   const handleAddDepartment = (newDept: string) => {
@@ -1443,7 +1239,7 @@ export default function App() {
         currentLang={currentLang}
         onLogin={handleLogin}
         usersList={users}
-        adminPassword={adminPassword}
+        notice={authNotice}
         onLangChange={setLang}
       />
     );
@@ -1529,10 +1325,10 @@ export default function App() {
                 auditLogs={auditLogs}
                 evaluationTemplates={evaluationTemplates}
                 onSaveEvaluationTemplates={handleSaveEvaluationTemplates}
-                adminPassword={adminPassword}
                 onUpdateAdminPassword={handleUpdateAdminPassword}
                 onAddStaffAccount={handleAddStaffAccount}
                 onUpdateStaffAccount={handleUpdateStaffAccount}
+                onSetStaffInactive={handleSetStaffInactive}
                 onDeleteStaffAccount={handleDeleteStaffAccount}
                 departments={departments}
                 onAddDepartment={handleAddDepartment}
@@ -1647,7 +1443,7 @@ export default function App() {
             <form onSubmit={handleVerifyGatePassword} className="p-6 space-y-4">
               <div className="text-xs text-slate-600 space-y-1.5 leading-relaxed">
                 <p>
-                  {currentLang === 'zh' ? '您正在尝试切换进入具有管理及审核权限的账号：' : 'You are attempting to grant credentials for a restricted Administrator session:'}
+                  {currentLang === 'zh' ? '请输入以下账号的密码以切换身份：' : 'Enter this account’s password to switch identity:'}
                 </p>
                 <div className="bg-slate-50 border border-slate-100 p-3 rounded-xl flex items-center space-x-2.5 my-2">
                   <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-bold text-xs uppercase">
@@ -1663,7 +1459,7 @@ export default function App() {
                   </div>
                 </div>
                 <p>
-                  {currentLang === 'zh' ? '请输入管理员专用控制密码以允许访问。' : 'Please authenticate with the security system passcode to allow authorized session access.'}
+                  {currentLang === 'zh' ? '身份切换需要重新登入。' : 'Switching accounts requires signing in again.'}
                 </p>
               </div>
 
@@ -1675,7 +1471,7 @@ export default function App() {
                   type="password"
                   required
                   autoFocus
-                  placeholder={currentLang === 'zh' ? '输入密码（默认：admin123）' : 'Enter passcode (default: admin123)'}
+                  placeholder={currentLang === 'zh' ? '输入账号密码' : 'Enter the account password'}
                   value={enteredGatePassword}
                   onChange={(e) => setEnteredGatePassword(e.target.value)}
                   className="w-full bg-slate-50 text-slate-800 border border-slate-200 rounded-xl px-4 py-3 text-sm focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-600 transition font-mono"

@@ -1,4 +1,5 @@
 import type { CollectionName, Env, ItemResource } from './types';
+import { publicUser } from './public-user';
 
 export const TABLES: Record<CollectionName, string> = {
   users: 'users',
@@ -69,7 +70,6 @@ export async function getState(env: Env) {
     evaluationTemplatesRow,
     evaluationResponsesRow,
     pointRuleRow,
-    adminPasswordRow,
   ] = await Promise.all([
     readCollection(env, 'users'),
     readCollection(env, 'records'),
@@ -83,7 +83,6 @@ export async function getState(env: Env) {
     env.DB.prepare(`SELECT value FROM app_settings WHERE key = 'evaluation_templates'`).first<{ value: string }>(),
     env.DB.prepare(`SELECT value FROM app_settings WHERE key = 'evaluation_responses'`).first<{ value: string }>(),
     env.DB.prepare(`SELECT value FROM app_settings WHERE key = 'point_rule'`).first<{ value: string }>(),
-    env.DB.prepare(`SELECT value FROM app_settings WHERE key = 'admin_password'`).first<{ value: string }>(),
   ]);
 
   const legacyEvaluationTemplates = evaluationTemplatesRow ? JSON.parse(evaluationTemplatesRow.value) : [];
@@ -103,7 +102,7 @@ export async function getState(env: Env) {
 
   return {
     initialized: users.length > 0,
-    users,
+    users: users.map(publicUser),
     records,
     announcements,
     policies,
@@ -113,6 +112,5 @@ export async function getState(env: Env) {
     evaluationTemplates: mergeById(legacyEvaluationTemplates, evaluationTemplates),
     evaluationResponses: mergeById(legacyEvaluationResponses, evaluationResponses),
     pointRule: pointRuleRow ? JSON.parse(pointRuleRow.value) : null,
-    adminPassword: adminPasswordRow?.value ?? null,
   };
 }

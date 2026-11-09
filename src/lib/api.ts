@@ -9,6 +9,7 @@ import type {
   TrainingRecord,
   User,
 } from '../types';
+import { clearSessionStorage, getSessionToken, SESSION_INVALID_EVENT } from './session';
 
 export interface AppState {
   initialized: boolean;
@@ -22,7 +23,7 @@ export interface AppState {
   evaluationTemplates: EvaluationTemplate[];
   evaluationResponses: EvaluationResponse[];
   pointRule: PointRule | null;
-  adminPassword: string | null;
+  currentUser?: User;
 }
 
 export type RemoteCollection =
@@ -37,9 +38,6 @@ export type RemoteCollection =
   | 'evaluationResponses'
   | 'pointRule'
   | 'adminPassword';
-
-const getSessionToken = () =>
-  sessionStorage.getItem('dz_session_token') || localStorage.getItem('dz_session_token') || '';
 
 export class ApiError extends Error {
   status: number;
@@ -64,12 +62,22 @@ const request = async <T>(url: string, options?: RequestInit): Promise<T> => {
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => null) as { error?: string } | null;
+    if (response.status === 401 && url !== '/api/auth/login' && sessionToken && getSessionToken() === sessionToken) {
+      clearSessionStorage();
+      window.dispatchEvent(new Event(SESSION_INVALID_EVENT));
+    }
     throw new ApiError(detail?.error || `Request failed (${response.status})`, response.status);
   }
   return response.json() as Promise<T>;
 };
 
 export const fetchAppState = () => request<AppState>('/api/state');
+
+export const changeAdminPassword = (currentPassword: string, newPassword: string) =>
+  request<{ ok: true }>('/api/auth/admin-password', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
 
 export const authenticateUser = (email: string, password: string) =>
   request<{ ok: true; user: User; token: string; expiresAt: number }>('/api/auth/login', {

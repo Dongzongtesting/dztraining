@@ -6,6 +6,7 @@ import { getSkillAreas, getSkillAreaLabel } from '../utils/skillAreas';
 import { getStaffDisplayName, getUserDisplayName } from '../utils/displayName';
 import { getActiveStaffEmailSet, getActiveStaffUsers, isRecordForActiveStaff } from '../utils/users';
 import { EvaluationReport } from './reports/EvaluationReport';
+import { getActiveEvaluationData } from '../services/evaluationService';
 import { 
   BarChart4, Download, FileText, PieChart, TrendingUp, Calendar, CheckSquare, Sparkles, List,
   Paperclip, X
@@ -54,6 +55,7 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
   const staffUsers = getActiveStaffUsers(users);
   const activeStaffEmails = getActiveStaffEmailSet(users);
   const reportRecords = records.filter(record => isRecordForActiveStaff(record, activeStaffEmails));
+  const evaluationData = getActiveEvaluationData(users, announcements, evaluationResponses);
 
   // Helper helper calculations
   const calculatePoints = (hours: number) => {
@@ -219,7 +221,7 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
     } else if (selectedReport === 'evaluations') {
       filename = `Dong_Zong_Course_Evaluation_Feedback.csv`;
       const escapeCsv = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
-      const filteredEvaluationResponses = evaluationResponses
+      const filteredEvaluationResponses = evaluationData.responses
         .filter(response => evaluationCourseFilter === 'all' || response.announcementId === evaluationCourseFilter);
       const questionColumns: Array<{ key: string; templateId: string; id: string; prompt: string }> = filteredEvaluationResponses.reduce((columns, response) => {
         const template = evaluationTemplates.find(item => item.id === response.templateId);
@@ -576,9 +578,9 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
         {selectedReport === 'evaluations' && (
           <EvaluationReport
             currentLang={currentLang}
-            announcements={announcements}
+            announcements={evaluationData.announcements}
             evaluationTemplates={evaluationTemplates}
-            evaluationResponses={evaluationResponses}
+            evaluationResponses={evaluationData.responses}
             evaluationCourseFilter={evaluationCourseFilter}
             onEvaluationCourseFilterChange={setEvaluationCourseFilter}
           />

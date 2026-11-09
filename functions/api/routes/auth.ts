@@ -1,9 +1,21 @@
 import { readCollection } from '../shared/database';
 import { json } from '../shared/http';
-import { signSession } from '../shared/auth';
+import { signSession, requireSession } from '../shared/auth';
+import { publicUser } from '../shared/public-user';
 import type { Env } from '../shared/types';
 
 export async function handleAuth(request: Request, env: Env, path: string[]) {
+  if (request.method === 'POST' && path[1] === 'admin-password') {
+    const session = await requireSession(env, request);
+    if (!session) return json({ error: 'Please sign in again.' }, 401);
+    if (session.role !== 'hr_admin') return json({ error: 'Only HR Admin may change this password.' }, 403);
+    const body = await request.json() as { currentPassword?: string; newPassword?: string };
+    const existing = await env.DB.prepare(`SELECT value FROM app_settings WHERE key = 'admin_password'`).first<{ value: string }>();
+    if (!existing?.value || body.currentPassword !== existing.value) return json({ error: 'Current password is incorrect.' }, 403);
+    if (typeof body.newPassword !== 'string' || body.newPassword.trim().length < 8) return json({ error: 'Use a password of at least 8 characters.' }, 400);
+    await env.DB.prepare(`UPDATE app_settings SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = 'admin_password'`).bind(body.newPassword).run();
+    return json({ ok: true });
+  }
   if (request.method !== 'POST' || path[1] !== 'login') {
     return json({ error: 'Method not allowed' }, 405);
   }
@@ -50,5 +62,5 @@ export async function handleAuth(request: Request, env: Env, path: string[]) {
     exp: expiresAt,
   });
 
-  return json({ ok: true, user, token, expiresAt });
+  return json({ ok: true, user: publicUser(user), token, expiresAt });
 }

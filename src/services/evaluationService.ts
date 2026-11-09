@@ -1,4 +1,24 @@
-import type { EvaluationResponse, TrainingAnnouncement } from '../types';
+import type { EvaluationResponse, TrainingAnnouncement, User } from '../types';
+import { getActiveStaffEmailSet } from '../utils/users.ts';
+
+// Filter only the reporting view; preserve every historical response and assignment.
+export function getActiveEvaluationData(users: User[], announcements: TrainingAnnouncement[], responses: EvaluationResponse[]) {
+  const active = getActiveStaffEmailSet(users);
+  const included = (email: string) => active.has(email.trim().toLowerCase());
+  return {
+    responses: responses.filter(response => included(response.staffEmail)),
+    announcements: announcements.map(announcement => {
+      const assignedStaff = announcement.assignedStaff?.filter(staff => included(staff.email));
+      const registeredStaff = announcement.registeredStaff?.filter(staff => included(staff.email));
+      const recipients = announcement.evaluationRecipientEmails !== undefined
+        ? announcement.evaluationRecipientEmails.filter(included)
+        : (announcement.isMandatory ? assignedStaff?.filter(staff => staff.status !== 'Rejected') : registeredStaff)?.map(staff => staff.email) || [];
+      const evaluationRecipientEmails = [...new Set(recipients.map(email => email.trim().toLowerCase()))];
+      return { ...announcement, assignedStaff, registeredStaff, evaluationRecipientEmails,
+        evaluationDistributedCount: evaluationRecipientEmails.length };
+    }),
+  };
+}
 
 export const upsertEvaluationResponse = (
   responses: EvaluationResponse[],

@@ -6,15 +6,16 @@ import { Lock, Mail, Eye, EyeOff, Sparkles, LogIn } from 'lucide-react';
 
 interface LoginProps {
   currentLang: Language;
-  onLogin: (user: User, token?: string) => void;
+  onLogin: (user: User, token?: string) => void | Promise<void>;
   usersList: User[];
-  adminPassword?: string;
+  notice?: string | null;
   onLangChange?: (lang: Language) => void;
 }
 
 export const Login: React.FC<LoginProps> = ({
   currentLang,
   onLogin,
+  notice,
   onLangChange,
 }) => {
   const t = TRANSLATIONS[currentLang];
@@ -35,7 +36,7 @@ export const Login: React.FC<LoginProps> = ({
 
     try {
       const session = await authenticateUser(normalizedEmail, password);
-      onLogin(session.user, session.token);
+      await onLogin(session.user, session.token);
       return;
     } catch (authError) {
       setError(
@@ -92,6 +93,7 @@ export const Login: React.FC<LoginProps> = ({
             </h2>
           </div>
 
+          {notice && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">{notice}</p>}
           <form onSubmit={handleFormSubmit} className="space-y-5">
             <div className="space-y-1.5">
               <label className="block text-xs font-bold uppercase text-slate-500 tracking-wider">

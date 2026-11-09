@@ -100,7 +100,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                   title={t.switchRole}
                 >
-                  {usersList.map((usr) => (
+                  {usersList.filter(usr => !usr.isInactive).map((usr) => (
                     <option key={usr.id} value={usr.id}>
                       [{usr.role === 'hr_admin' ? 'HR ADMIN' : usr.role === 'hr_agent' ? 'HR AGENT' : 'STAFF'}] {getUserDisplayName(usr, currentLang)}
                     </option>

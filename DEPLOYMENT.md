@@ -98,15 +98,36 @@ fallback.
 
 ## Runtime behavior
 
-- `/api/state` reads all application collections from D1 for authenticated
-  users. The first empty database bootstrap remains available before user
-  accounts exist.
-- `/api/state/:collection` replaces one collection transactionally.
+- `/api/state` requires a current active account and returns its current role.
+  Passwords are never included in login, state, user-write, or backup responses.
+  Initial account provisioning must be performed by the system operator in D1;
+  the public API cannot bootstrap an empty database.
+- `/api/state/:collection` replaces allowed collections transactionally. User
+  accounts must use the individual user API so credentials are preserved.
+- `/api/auth/admin-password` verifies the current password on the server before
+  an HR Admin can change it; the general state API cannot bypass that check.
 - `/api/files` uploads PDF, PNG, and JPEG attachments to Workers KV for signed
   in users.
 - `/api/files/:key` serves stored attachments through the application origin
   for signed in users.
-- Browser local storage remains an offline cache if the cloud API is unavailable.
+- Sign-in and page reload require successful server synchronization; old cached
+  profiles and credentials are discarded. Expired sessions return to login.
+- Inactive account checkboxes update only after the server confirms a save.
+  Unchecking restores the account and its statistics; historical records remain.
+
+## Readiness regression checks
+
+Run `npm test` and `npm run smoke`. For the local browser checks, provide a
+Playwright installation, set `TEST_START_SERVER=true`, and run
+`npm run test:readiness-browser`. Set `TEST_PREVIEW=true` to test a fresh production
+build instead of the development server. Optional `PLAYWRIGHT_MODULE` and
+`BROWSER_CHANNEL` select an existing installation. These checks use isolated
+SQLite fixtures and do not create or modify production accounts.
+
+These fixes do not replace a full production security review. Legacy passwords
+still need migration to a password-hashing service or identity provider and
+rotation by their owners. Backups returned to a browser intentionally exclude
+credentials; use Cloudflare's database backup/recovery tools for disaster recovery.
 
 ## Free-plan limits
 

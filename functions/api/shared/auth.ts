@@ -69,11 +69,12 @@ export async function requireSession(env: Env, request: Request) {
   const session = await verifySession(env, request);
   if (!session) return null;
 
-  const users = await readCollection(env, 'users') as Array<{ email?: string; isInactive?: boolean }>;
+  const users = await readCollection(env, 'users') as Array<{ email?: string; role?: SessionPayload['role']; isInactive?: boolean }>;
   const user = users.find(item => String(item.email || '').toLowerCase() === session.email.toLowerCase());
   if (!user) return null;
   if (String(user.email || '').toLowerCase() !== session.email.toLowerCase()) return null;
   if (user.isInactive === true) return null;
 
-  return session;
+  if (!user.role || !['staff', 'hr_agent', 'hr_admin'].includes(user.role)) return null;
+  return { ...session, role: user.role };
 }
