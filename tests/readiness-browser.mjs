@@ -65,6 +65,16 @@ try {
     const checkbox = () => page.locator('input[aria-label="Inactive: staff@example.test"]:visible');
     const openRegistry = async () => { await registry().click(); await checkbox().waitFor(); };
     await openRegistry();
+    const roster = page.getByRole('table').filter({ has: page.getByRole('columnheader', { name: 'Registered Email', exact: true }) });
+    assert.deepEqual(await roster.getByRole('columnheader').allTextContents(), ['Staff Profile', 'Registered Email', 'Target', 'Role', 'Status', 'Actions']);
+    for (const row of await roster.locator('tbody tr').all()) assert.equal(await row.locator('td').count(), 6);
+    assert.equal(await page.getByText('Not displayed', { exact: true }).count(), 0, 'remove password placeholders from both layouts');
+    if (role === 'hr_admin') assert.equal(await page.locator('input[autocomplete="new-password"]').count(), 1, 'retain the password creation/reset control');
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await checkbox().isVisible(), true, 'mobile account status control remains available');
+    assert.equal(await page.getByText('Access Key', { exact: true }).count(), 0, 'mobile roster must omit the password section');
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    console.log('PASS: ' + role + ' desktop/mobile roster omits password section and preserves account controls');
     assert.equal(await checkbox().isChecked(), false);
     assert.doesNotMatch(await page.locator('body').innerText(), /fixture-(staff|hr_admin|hr_agent|control-password)/);
     // Delay a real persisted write: no optimistic status or second write is allowed.

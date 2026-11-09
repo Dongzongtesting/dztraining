@@ -3208,7 +3208,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <th className="py-2.5 px-2">{currentLang === 'zh' ? '安全账号(Email)' : 'Registered Email'}</th>
                         <th className="py-2.5 px-2">{currentLang === 'zh' ? '考核目标' : 'Target'}</th>
                         <th className="py-2.5 px-2">{currentLang === 'zh' ? '角色' : 'Role'}</th>
-                        <th className="py-2.5 px-2">{currentLang === 'zh' ? '密码' : 'Password Key'}</th>
                         <th className="py-2.5 px-2">{currentLang === 'zh' ? '状态' : 'Status'}</th>
                         <th className="py-2.5 px-2 text-right">{currentLang === 'zh' ? '操作' : 'Actions'}</th>
                       </tr>
@@ -3240,11 +3239,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               profile.role === 'hr_admin' ? 'bg-amber-150 text-amber-900 border border-amber-250' : profile.role === 'hr_agent' ? 'bg-indigo-105 text-indigo-900 border border-indigo-250' : 'bg-blue-100 text-blue-800'
                             }`}>
                               {profile.role === 'hr_admin' ? 'HR ADMIN' : profile.role === 'hr_agent' ? 'HR AGENT' : 'STAFF'}
-                            </span>
-                          </td>
-                          <td className="py-3 px-2">
-                            <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded border text-slate-600 font-semibold text-[10px]">
-                              {currentLang === 'zh' ? '不显示' : 'Not displayed'}
                             </span>
                           </td>
                           <td className="py-3 px-2">
@@ -3348,11 +3342,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <span className="text-slate-400 text-[9px] uppercase font-bold block mb-0.5">{currentLang === 'zh' ? '在册邮箱' : 'Security Account'}</span>
                           <span className="text-slate-700 font-mono text-[11px] select-all break-all block">{profile.email}</span>
                         </div>
-                        <div>
-                          <span className="text-slate-400 text-[9px] uppercase font-bold block mb-0.5">{currentLang === 'zh' ? '密码验证' : 'Access Key'}</span>
-                          <span className="font-mono bg-slate-55 px-1.5 py-0.2 rounded border text-slate-700 block w-fit">{currentLang === 'zh' ? '不显示' : 'Not displayed'}</span>
-                        </div>
-                        <div>
+                        <div className="col-span-2">
                           <span className="text-slate-400 text-[9px] uppercase font-bold block mb-0.5">{currentLang === 'zh' ? '考核目标' : 'Goal Line'}</span>
                           <span className="text-slate-800 font-black">
                             {(profile.role === 'hr_admin' || profile.role === 'hr_agent') ? '—' : `${profile.targetPoints ?? 10} PTS`}
