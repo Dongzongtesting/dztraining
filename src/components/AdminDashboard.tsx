@@ -8,6 +8,8 @@ import { getActiveStaffUsers, isUserInactive } from '../utils/users';
 import { canAccessAdminTab, getRoleLabel } from '../services/permissions';
 import { hasRecordConflict } from '../services/recordService';
 import { fetchBackup } from '../lib/api';
+import { confirmSave } from '../lib/confirmed-save';
+import { useAttachmentUrl } from '../lib/use-attachment-url';
 import { 
   ShieldAlert, Clock, CheckCircle2, XCircle, Search, Layers,
   Check, X, FileEdit, Award, Settings, ListCollapse, Download, RefreshCw, BarChart4, Lock, UserPlus,
@@ -20,22 +22,24 @@ interface AdminDashboardProps {
   records: TrainingRecord[];
   users: User[];
   pointRule: PointRule;
-  onUpdatePointRule: (rule: PointRule) => void;
-  onVerifyRecord: (id: string, status: 'Verified' | 'Rejected', remarks: string, adjustedHours?: number) => void;
-  onEditRecordByAdmin: (id: string, updatedFields: Partial<TrainingRecord>) => void;
-  onAddRecordsByAdmin: (newRecords: TrainingRecord[]) => void;
+  onUpdatePointRule: (rule: PointRule) => Promise<void>;
+  onUpdateCategories: (items: CourseCategory[]) => Promise<void>;
+  onUpdateSkillAreas: (items: SkillArea[]) => Promise<void>;
+  onVerifyRecord: (id: string, status: 'Verified' | 'Rejected', remarks: string, adjustedHours?: number) => Promise<void>;
+  onEditRecordByAdmin: (id: string, updatedFields: Partial<TrainingRecord>) => Promise<void>;
+  onAddRecordsByAdmin: (newRecords: TrainingRecord[]) => Promise<void>;
   auditLogs: AuditLog[];
   evaluationTemplates: EvaluationTemplate[];
-  onSaveEvaluationTemplates: (templates: EvaluationTemplate[]) => void;
+  onSaveEvaluationTemplates: (templates: EvaluationTemplate[]) => Promise<void>;
   onUpdateAdminPassword: (currentPassword: string, password: string) => Promise<void>;
   onAddStaffAccount: (newUser: User) => Promise<void>;
   onUpdateStaffAccount: (id: string, updatedUser: User) => Promise<void>;
   onSetStaffInactive: (id: string, isInactive: boolean) => Promise<void>;
-  onDeleteStaffAccount: (id: string) => void;
+  onDeleteStaffAccount: (id: string) => Promise<void>;
   departments: string[];
-  onAddDepartment: (name: string) => void;
-  onUpdateDepartment: (oldName: string, newName: string) => void;
-  onDeleteDepartment: (name: string) => void;
+  onAddDepartment: (name: string) => Promise<void>;
+  onUpdateDepartment: (oldName: string, newName: string) => Promise<void>;
+  onDeleteDepartment: (name: string) => Promise<void>;
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
@@ -45,6 +49,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   users,
   pointRule,
   onUpdatePointRule,
+  onUpdateCategories,
+  onUpdateSkillAreas,
   onVerifyRecord,
   onEditRecordByAdmin,
   onAddRecordsByAdmin,
@@ -77,6 +83,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Attachment Viewer Interactive Modal States declared early to avoid Temporal Dead Zone (TS2448)
   const [previewAttachmentRecord, setPreviewAttachmentRecord] = useState<TrainingRecord | null>(null);
   const [zoomMultiplier, setZoomMultiplier] = useState<number>(1);
+  const reviewAttachment = useAttachmentUrl(reviewingRecord?.storageUrl || reviewingRecord?.fileData || reviewingRecord?.driveFileUrl);
+  const previewAttachment = useAttachmentUrl(previewAttachmentRecord?.storageUrl || previewAttachmentRecord?.fileData || previewAttachmentRecord?.driveFileUrl);
 
   // Admin section tabs
   const [adminTab, setAdminTab] = useState<'approvals' | 'staff-summary' | 'rules' | 'audit' | 'password' | 'staff-creation' | 'department-settings' | 'direct-bulk-entry' | 'evaluation-settings'>('approvals');
@@ -133,6 +141,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [creationError, setCreationError] = useState<string | null>(null);
   const [creationSuccess, setCreationSuccess] = useState<boolean>(false);
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
+  const [editingStaffVersion, setEditingStaffVersion] = useState<number | undefined>();
+  const [recordBatchId,setRecordBatchId] = useState(()=>crypto.randomUUID());
 
   // Staff bulk import states
   const [creationSubMode, setCreationSubMode] = useState<'single' | 'bulk'>('single');
@@ -277,19 +287,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const reachedCount = staffUsers.filter(u => calculateStaffStats(u.email).reached).length;
   const notReachedCount = staffUsers.length - reachedCount;
 
+  useEffect(()=>{setCategories(getCategories());setSkillAreas(getSkillAreas());},[users]);
+
   // Handles updating the rules
-  const handleRuleUpdate = (e: React.FormEvent) => {
+  const handleRuleUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
-    onUpdatePointRule({
+    if (!await confirmSave(() => onUpdatePointRule({
       hoursPerPoint: Number(hoursPerPoint),
       maxPointsPerYear: Number(maxPointsPerYear)
-    });
+    }))) return;
     setShowConfigSuccess(true);
     setTimeout(() => setShowConfigSuccess(false), 3000);
   };
 
   // Dynamic Course/Training category actions
-  const handleCategoryCreateOrUpdate = (e: React.FormEvent) => {
+  const handleCategoryCreateOrUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
     setCategoryError(null);
     setCategorySuccess(null);
@@ -311,7 +323,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         }
         return cat;
       });
-      saveCategories(updated);
+      if (!await confirmSave(()=>onUpdateCategories(updated))) return;
       setCategories(updated);
       setCategorySuccess(currentLang === 'zh' ? '✅ 类别更新成功！' : '✅ Category updated successfully!');
       
@@ -336,7 +348,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         nameEn: cleanEn
       };
       const updated = [...categories, newCat];
-      saveCategories(updated);
+      if (!await confirmSave(()=>onUpdateCategories(updated))) return;
       setCategories(updated);
       setCategorySuccess(currentLang === 'zh' ? '🎉 新增培训类别成功！' : '🎉 New training category created!');
       
@@ -365,7 +377,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setCategorySuccess(null);
   };
 
-  const handleDeleteCategory = (id: string) => {
+  const handleDeleteCategory = async (id: string) => {
     if (categories.length <= 1) {
       setCategoryError(currentLang === 'zh' ? '※ 系统必须保留至少 1 个培训类别！' : '※ The system requires at least 1 training category.');
       return;
@@ -381,23 +393,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     if (window.confirm(confirmMsg)) {
       const filtered = categories.filter(cat => cat.id !== id);
-      saveCategories(filtered);
+      if (!await confirmSave(()=>onUpdateCategories(filtered))) return;
       setCategories(filtered);
       setCategorySuccess(currentLang === 'zh' ? '🗑️ 培训类别已被移除。' : '🗑️ Training category deleted successfully.');
       cancelEditCategory();
     }
   };
 
-  const handleResetCategoriesToDefault = () => {
+  const handleResetCategoriesToDefault = async () => {
     if (window.confirm(currentLang === 'zh' ? '确定要恢复默认的 6 大常态化培训类别吗？这将覆盖您所做的自定义改动。' : 'Are you sure you want to reset all training categories to defaults? This will overwrite your customized changes.')) {
-      saveCategories(DEFAULT_CATEGORIES);
+      if (!await confirmSave(()=>onUpdateCategories(DEFAULT_CATEGORIES))) return;
       setCategories(DEFAULT_CATEGORIES);
       setCategorySuccess(currentLang === 'zh' ? '🔄 已恢复默认培训类别设置！' : '🔄 Categories reset to defaults!');
       cancelEditCategory();
     }
   };
 
-  const handleSkillAreaCreateOrUpdate = (e: React.FormEvent) => {
+  const handleSkillAreaCreateOrUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
     setSkillAreaError(null);
     setSkillAreaSuccess(null);
@@ -415,7 +427,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const updated = skillAreas.map(area =>
         area.id === editingSkillAreaId ? { ...area, nameZh: cleanZh, nameEn: cleanEn } : area
       );
-      saveSkillAreas(updated);
+      if (!await confirmSave(()=>onUpdateSkillAreas(updated))) return;
       setSkillAreas(updated);
       setSkillAreaSuccess(currentLang === 'zh' ? '✅ 技能领域更新成功！' : '✅ Skill area updated successfully!');
       setEditingSkillAreaId(null);
@@ -435,7 +447,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
 
     const updated = [...skillAreas, { id: cleanId, nameZh: cleanZh, nameEn: cleanEn }];
-    saveSkillAreas(updated);
+    if (!await confirmSave(()=>onUpdateSkillAreas(updated))) return;
     setSkillAreas(updated);
     setSkillAreaSuccess(currentLang === 'zh' ? '🎉 新增技能领域成功！' : '🎉 New skill area created!');
     setNewSkillAreaId('');
@@ -461,23 +473,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setSkillAreaSuccess(null);
   };
 
-  const handleDeleteSkillArea = (id: string) => {
+  const handleDeleteSkillArea = async (id: string) => {
     if (skillAreas.length <= 1) {
       setSkillAreaError(currentLang === 'zh' ? '※ 系统必须保留至少 1 个技能领域！' : '※ The system requires at least 1 skill area.');
       return;
     }
     if (window.confirm(currentLang === 'zh' ? `确定要删除技能领域 [${id}] 吗？` : `Delete skill area [${id}]?`)) {
       const filtered = skillAreas.filter(area => area.id !== id);
-      saveSkillAreas(filtered);
+      if (!await confirmSave(()=>onUpdateSkillAreas(filtered))) return;
       setSkillAreas(filtered);
       setSkillAreaSuccess(currentLang === 'zh' ? '🗑️ 技能领域已被移除。' : '🗑️ Skill area deleted successfully.');
       cancelEditSkillArea();
     }
   };
 
-  const handleResetSkillAreasToDefault = () => {
+  const handleResetSkillAreasToDefault = async () => {
     if (window.confirm(currentLang === 'zh' ? '确定要恢复默认技能领域吗？' : 'Reset skill areas to defaults?')) {
-      saveSkillAreas(DEFAULT_SKILL_AREAS);
+      if (!await confirmSave(()=>onUpdateSkillAreas(DEFAULT_SKILL_AREAS))) return;
       setSkillAreas(DEFAULT_SKILL_AREAS);
       setSkillAreaSuccess(currentLang === 'zh' ? '🔄 已恢复默认技能领域设置！' : '🔄 Skill areas reset to defaults!');
       cancelEditSkillArea();
@@ -516,7 +528,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setEvaluationQuestionDraft('');
   };
 
-  const saveEvaluationTemplate = (e: React.FormEvent) => {
+  const saveEvaluationTemplate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!evaluationTemplateTitle.trim() || evaluationDraftQuestions.length === 0) {
       alert(currentLang === 'zh' ? '请填写模板名称并至少添加一个问题。' : 'Please enter a template title and at least one question.');
@@ -535,13 +547,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const updated = editingEvaluationTemplateId
       ? evaluationTemplates.map(item => item.id === editingEvaluationTemplateId ? template : item)
       : [template, ...evaluationTemplates];
-    onSaveEvaluationTemplates(updated);
+    if (!await confirmSave(() => onSaveEvaluationTemplates(updated))) return;
     resetEvaluationTemplateForm();
   };
 
-  const deleteEvaluationTemplate = (id: string) => {
+  const deleteEvaluationTemplate = async (id: string) => {
     if (!window.confirm(currentLang === 'zh' ? '确定删除此评价模板？' : 'Delete this evaluation template?')) return;
-    onSaveEvaluationTemplates(evaluationTemplates.filter(template => template.id !== id));
+    if (!await confirmSave(() => onSaveEvaluationTemplates(evaluationTemplates.filter(template => template.id !== id)))) return;
     if (editingEvaluationTemplateId === id) resetEvaluationTemplateForm();
   };
 
@@ -616,6 +628,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const finalRole = currentUser.role === 'hr_admin' ? createRole : (existing ? existing.role : 'staff');
       const updatedUser: User = {
         id: editingStaffId,
+        version: editingStaffVersion,
         name: createEngName.trim(),
         chineseName: createChiName.trim(),
         email: createEmail.trim().toLowerCase(),
@@ -896,6 +909,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const startEditStaff = (profile: User) => {
+    setEditingStaffVersion(profile.version);
     setEditingStaffId(profile.id);
     setCreateEngName(profile.name);
     setCreateChiName(profile.chineseName);
@@ -925,7 +939,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setCreationSuccess(false);
   };
 
-  const handleStaffDelete = (profile: User) => {
+  const handleStaffDelete = async (profile: User) => {
     setCreationError(null);
     setCreationSuccess(false);
 
@@ -940,7 +954,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         ? `❓ 确定要彻底注销/删除职员 "${getUserDisplayName(profile, currentLang)}" 的账号吗？该操作会将此账号从董总花名册中永久清除。`
         : `Are you sure you want to permanently delete the staff account for "${getUserDisplayName(profile, currentLang)}"?`
     )) {
-      onDeleteStaffAccount(profile.id);
+      if (!await confirmSave(() => onDeleteStaffAccount(profile.id))) return;
       
       // If we are currently editing this staff, cancel editing
       if (editingStaffId === profile.id) {
@@ -971,7 +985,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   // Handles adding or editing a department
-  const handleDeptSubmit = (e: React.FormEvent) => {
+  const handleDeptSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setDeptError(null);
     setDeptSuccess(null);
@@ -999,7 +1013,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         return;
       }
 
-      onUpdateDepartment(editingDeptName, trimmed);
+      if (!await confirmSave(() => onUpdateDepartment(editingDeptName, trimmed))) return;
       setDeptSuccess(currentLang === 'zh' ? `✓ 已成功将部门名称改为 "${trimmed}"` : `Successfully renamed department to "${trimmed}"`);
       setEditingDeptName(null);
       setDeptFormName('');
@@ -1011,7 +1025,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         return;
       }
 
-      onAddDepartment(trimmed);
+      if (!await confirmSave(() => onAddDepartment(trimmed))) return;
       setDeptSuccess(currentLang === 'zh' ? `✓ 已成功录入新部门 "${trimmed}"` : `Successfully added department "${trimmed}"`);
       setDeptFormName('');
     }
@@ -1055,7 +1069,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   // Submits direct or bulk training records by HR Admin
-  const handleDirectBulkSubmit = (e: React.FormEvent) => {
+  const handleDirectBulkSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setEntryError(null);
     setEntrySuccess(false);
@@ -1102,7 +1116,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     // Build the records
     const newRecordsList: TrainingRecord[] = targetUsers.map(u => ({
-      id: `rec-direct-${Date.now()}-${Math.floor(Math.random() * 100000)}`,
+      id: `${recordBatchId}-${u.id}`,
       staffName: u.name || u.chineseName,
       staffEmail: u.email,
       department: u.department,
@@ -1123,7 +1137,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }));
 
     // Trigger parent callback
-    onAddRecordsByAdmin(newRecordsList);
+    if (!await confirmSave(() => onAddRecordsByAdmin(newRecordsList))) return;
+    setRecordBatchId(crypto.randomUUID());
 
     // Reset Form and set success state
     setEntrySuccess(true);
@@ -1176,13 +1191,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       currentLang === 'zh' ? '经审核确认无误，学时入账。' : 'Claim verified. Credits successfully added.'
     );
 
-    onVerifyRecord(reviewingRecord.id, status, finalRemarks, Number(reviewHours));
+    if (!await confirmSave(() => onVerifyRecord(reviewingRecord.id, status, finalRemarks, Number(reviewHours)))) return;
     setReviewingRecord(null);
     setReviewRemarks('');
   };
 
   // Admin manual corrections submission
-  const handleAdminRecordEdit = (e: React.FormEvent) => {
+  const handleAdminRecordEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingRecord) return;
     const latestRecord = records.find(record => record.id === editingRecord.id);
@@ -1193,14 +1208,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setEditingRecord(null);
       return;
     }
-    onEditRecordByAdmin(editingRecord.id, {
+    if (!await confirmSave(() => onEditRecordByAdmin(editingRecord.id, {
       title: editTitle,
       organiser: editOrganiser,
       duration: Number(editDuration),
       endDate: editEndDate ? editEndDate : undefined,
       lecturer: editLecturer ? editLecturer : undefined,
       trainingTime: editTrainingTime ? editTrainingTime : undefined
-    });
+    }))) return;
     setEditingRecord(null);
   };
 
@@ -3536,8 +3551,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {currentLang === 'zh' ? '确定删除?' : 'Confirm?'}
                           </span>
                           <button
-                            onClick={() => {
-                              onDeleteDepartment(dept);
+                            onClick={async () => {
+                              if (!await confirmSave(() => onDeleteDepartment(dept))) return;
                               setDeptSuccess(
                                 currentLang === 'zh'
                                   ? `✓ 已完全清退部门 "${dept}"`
@@ -4292,6 +4307,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       log.action === 'Verify' || log.action === 'Submit Evaluation' ? 'bg-emerald-100 text-emerald-800' : log.action === 'Reject' || log.action === 'Delete Record' ? 'bg-rose-100 text-rose-800' : log.actorRole === 'staff' ? 'bg-blue-100 text-blue-800' : 'bg-sky-100 text-sky-800'
                     }`}>
                       {log.action.toUpperCase()}
+                      {log.source !== 'server' && <span className="ml-2">(Legacy / 旧记录 · 未验证)</span>}
                     </span>
                     <span className="text-slate-500">
                       {currentLang === 'zh' ? '对象：' : 'target: '}
@@ -4366,11 +4382,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               {(() => {
-                const attachmentUrl = reviewingRecord.storageUrl || reviewingRecord.fileData || reviewingRecord.driveFileUrl;
+                const attachmentUrl = reviewAttachment.url;
                 if (!attachmentUrl) {
                   return (
                     <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-400">
-                      {currentLang === 'zh' ? '没有提交培训证明附件。' : 'No training proof attachment was submitted.'}
+                      {reviewAttachment.error || (reviewAttachment.source ? 'Loading attachment… / 正在加载附件…' : currentLang === 'zh' ? '没有提交培训证明附件。' : 'No training proof attachment was submitted.')}
                     </div>
                   );
                 }
@@ -4460,7 +4476,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       )}
       {previewAttachmentRecord && (() => {
-        const attachmentUrl = previewAttachmentRecord.storageUrl || previewAttachmentRecord.fileData || previewAttachmentRecord.driveFileUrl;
+        const attachmentUrl = previewAttachment.url;
         return (
           <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4 z-55 animate-fade-in text-left">
             <div className="bg-white border border-slate-200 rounded-3xl max-w-4xl w-full h-[88vh] flex flex-col overflow-hidden shadow-2xl font-sans text-slate-800">
@@ -4510,7 +4526,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     )}
                   </div>
                 ) : (
-                  <div className="text-sm text-slate-400">{currentLang === 'zh' ? '没有可预览的附件。' : 'No attachment is available to preview.'}</div>
+                  <div className="text-sm text-slate-400">{previewAttachment.error || (previewAttachment.source ? 'Loading attachment… / 正在加载附件…' : 'No attachment / 没有附件')}</div>
                 )}
               </div>
             </div>

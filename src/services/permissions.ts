@@ -26,7 +26,7 @@ export const getRoleLabel = (role?: User['role']) => {
 export const canAccessAdminTab = (user: Pick<User, 'role'>, tab: AdminTab) => {
   if (!isHrUser(user)) return false;
   if (user.role === 'hr_admin') return true;
-  return !['rules', 'password', 'department-settings', 'audit'].includes(tab);
+  return !['rules', 'password', 'department-settings', 'audit', 'evaluation-settings'].includes(tab);
 };
 
 export const canViewAuditLogbook = (user: Pick<User, 'role'>) => user.role === 'hr_admin';

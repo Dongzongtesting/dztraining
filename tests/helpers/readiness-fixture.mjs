@@ -7,6 +7,9 @@ const bundle = await build({ stdin: { contents: `
   export { handleState } from './functions/api/routes/state.ts';
   export { handleItemResource } from './functions/api/routes/items.ts';
   export { handleBackup } from './functions/api/routes/backup.ts';
+  export { handleRecords } from './functions/api/routes/records.ts';
+  export { handleFiles } from './functions/api/routes/files.ts';
+  export { onRequest } from './functions/api/[[path]].ts';
   export { signSession } from './functions/api/shared/auth.ts';
   export * as client from './src/lib/api.ts';
   export * as session from './src/lib/session.ts';
@@ -25,7 +28,12 @@ export function fixture(t) {
     run: async () => db.prepare(sql).run(...args),
     execute: () => ({ results: db.prepare(sql).all(...args) }),
   });
-  const env = { SESSION_SECRET: 'readiness-fixture-secret', DB: { prepare: statement, batch: async statements => {
+  const files = new Map();
+  const env = { SESSION_SECRET: 'readiness-fixture-secret', FILES: {
+    put: async (key, value, options) => files.set(key, { value, metadata: options?.metadata || {} }),
+    getWithMetadata: async key => files.get(key) || { value: null, metadata: null },
+    delete: async key => { files.delete(key); },
+  }, DB: { prepare: statement, batch: async statements => {
     db.exec('BEGIN');
     try { const result = statements.map(s => s.execute()); db.exec('COMMIT'); return result; }
     catch (e) { db.exec('ROLLBACK'); throw e; }
@@ -38,5 +46,5 @@ export function fixture(t) {
     method, headers: { 'content-type': 'application/json', ...(role ? { authorization: 'Bearer ' + (token || await api.signSession(env, { email: role + '@example.test', role, exp: Date.now() + 60000 })) } : {}) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  return { db, env, request };
+  return { db, env, request, files };
 }

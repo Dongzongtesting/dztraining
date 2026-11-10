@@ -24,6 +24,7 @@ export interface Env {
   MAIL_FROM?: string;
   SESSION_SECRET?: string;
   REQUIRE_SESSION_SECRET?: string;
+  READ_ONLY_MODE?: string;
 }
 
 export type PagesFunction<TEnv> = (context: {

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { TRANSLATIONS, Language } from '../translations';
 import { User, PolicySection } from '../types';
+import { confirmSave } from '../lib/confirmed-save';
 import { 
   BookOpen, HelpCircle, Edit3, X, Save, CheckCircle2, FileText, Sparkles 
 } from 'lucide-react';
@@ -9,7 +10,7 @@ interface PolicyManagerProps {
   currentLang: Language;
   currentUser: User;
   policies: PolicySection[];
-  onUpdatePolicy: (id: string, updatedPolicy: Partial<PolicySection>) => void;
+  onUpdatePolicy: (id: string, updatedPolicy: Partial<PolicySection>) => Promise<void>;
 }
 
 export const PolicyManager: React.FC<PolicyManagerProps> = ({
@@ -19,7 +20,7 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
   onUpdatePolicy
 }) => {
   const t = TRANSLATIONS[currentLang];
-  const isHr = currentUser.role === 'hr_admin' || currentUser.role === 'hr_agent';
+  const isHr = currentUser.role === 'hr_admin';
 
   // State management for Editing
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -40,13 +41,13 @@ export const PolicyManager: React.FC<PolicyManagerProps> = ({
     setEditContentZh(p.contentZh);
   };
 
-  const handleSavePolicy = (id: string) => {
-    onUpdatePolicy(id, {
+  const handleSavePolicy = async (id: string) => {
+    if (!await confirmSave(() => onUpdatePolicy(id, {
       titleEn: editTitleEn,
       titleZh: editTitleZh,
       contentEn: editContentEn,
       contentZh: editContentZh
-    });
+    }))) return;
     setEditingId(null);
     setShowSuccessAlert(true);
     setTimeout(() => setShowSuccessAlert(false), 3000);

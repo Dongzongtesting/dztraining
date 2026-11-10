@@ -48,10 +48,7 @@ try {
         }
       }
       const request = new Request(incoming.url(), { method: incoming.method(), headers: incoming.headers(), ...(incoming.postData() ? { body: incoming.postData() } : {}) });
-      const response = path[0] === 'auth' ? await api.handleAuth(request, f.env, path)
-        : path[0] === 'state' ? await api.handleState(request, f.env, path)
-        : path[0] === 'users' ? await api.handleItemResource(request, f.env, 'users', path)
-        : new Response('{}', { status: 404 });
+      const response = await api.onRequest({request,env:f.env,params:{path}});
       const body = await response.text();
       assert.doesNotMatch(body, /fixture-(staff|hr_admin|hr_agent|control-password)/, 'API must not expose saved credentials');
       await route.fulfill({ status: response.status, contentType: 'application/json', body });

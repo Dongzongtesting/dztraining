@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { confirmSave } from '../lib/confirmed-save';
 import { TRANSLATIONS, Language } from '../translations';
 import { User, TrainingAnnouncement, EvaluationTemplate, EvaluationResponse } from '../types';
 import { getUserDisplayName } from '../utils/displayName';
@@ -17,13 +18,13 @@ interface AnnouncementManagerProps {
   announcements: TrainingAnnouncement[];
   evaluationTemplates: EvaluationTemplate[];
   evaluationResponses: EvaluationResponse[];
-  onAddAnnouncement: (ann: Omit<TrainingAnnouncement, 'id'> & { id?: string }) => void;
-  onArchiveAnnouncement: (id: string) => void;
-  onDeleteAnnouncement: (id: string) => void;
-  onRegisterAnnouncement: (annId: string, user: User, isRegistering: boolean) => void;
-  onRespondAnnouncementAssignment: (annId: string, user: User, status: 'Accepted' | 'Rejected', reason?: string) => void;
-  onSubmitEvaluationResponse: (response: EvaluationResponse) => void;
-  onPushEvaluation: (announcementId: string) => void;
+  onAddAnnouncement: (ann: Omit<TrainingAnnouncement, 'id'> & { id?: string; requestId?: string }) => Promise<void>;
+  onArchiveAnnouncement: (id: string) => Promise<void>;
+  onDeleteAnnouncement: (id: string) => Promise<void>;
+  onRegisterAnnouncement: (annId: string, user: User, isRegistering: boolean) => Promise<void>;
+  onRespondAnnouncementAssignment: (annId: string, user: User, status: 'Accepted' | 'Rejected', reason?: string) => Promise<void>;
+  onSubmitEvaluationResponse: (response: EvaluationResponse) => Promise<void>;
+  onPushEvaluation: (announcementId: string) => Promise<void>;
 }
 
 export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
@@ -50,6 +51,8 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
   // Form states (Add/Edit)
   const [showFormModal, setShowFormModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingVersion, setEditingVersion] = useState<number | undefined>();
+  const [requestId,setRequestId] = useState(()=>crypto.randomUUID());
   
   const [formTitle, setFormTitle] = useState('');
   const [formDate, setFormDate] = useState('');
@@ -89,6 +92,7 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
 
   // Open Form for Adding
   const openAddForm = () => {
+    setRequestId(crypto.randomUUID());
     setEditingId(null);
     setFormTitle('');
     setFormDate('');
@@ -110,6 +114,7 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
 
   // Open Form for Editing
   const openEditForm = (ann: TrainingAnnouncement) => {
+    setEditingVersion(ann.version);
     setEditingId(ann.id);
     setFormTitle(ann.title);
     setFormDate(ann.date);
@@ -133,7 +138,7 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
   };
 
   // Form submit
-  const handleFormSubmit = (e: React.FormEvent) => {
+  const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const validationErrors = validateAnnouncementForm({
       title: formTitle,
@@ -150,8 +155,10 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
     }
     if (!formTitle || !formDate || !formDeadline) return;
 
-    onAddAnnouncement({
+    if (!await confirmSave(() => onAddAnnouncement({
       id: editingId || undefined,
+      requestId,
+      version: editingId ? editingVersion : undefined,
       title: formTitle,
       date: formDate,
       time: formTime || '09:00 - 17:00',
@@ -184,32 +191,32 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
       contactPerson: formContact || 'HR Officer',
       description: formDesc || '',
       isArchived: activeSubTab === 'archived' // retain status
-    });
+    }))) return;
 
     setShowFormModal(false);
   };
 
   // Register or cancel registration for the event
-  const handleRegisterSimulation = (id: string) => {
+  const handleRegisterSimulation = async (id: string) => {
     const ann = announcements.find(a => a.id === id);
     if (!ann) return;
     
     const isCurrentlyRegistered = ann.registeredStaff?.some(s => s.email.toLowerCase() === currentUser.email.toLowerCase()) || false;
-    const isFull = !!ann.capacityLimit && (ann.registeredStaff?.length || 0) >= ann.capacityLimit;
+    const isFull = !!ann.capacityLimit && (ann.registrationCount ?? ann.registeredStaff?.length ?? 0) >= ann.capacityLimit;
     if (!isCurrentlyRegistered && isFull) {
       alert(currentLang === 'zh' ? '此课程报名名额已满。' : 'This course has reached its staff limit.');
       return;
     }
-    onRegisterAnnouncement(id, currentUser, !isCurrentlyRegistered);
+    if (!await confirmSave(() => onRegisterAnnouncement(id, currentUser, !isCurrentlyRegistered))) return;
 
     if (isCurrentlyRegistered) {
       alert(currentLang === 'zh' ? '您已撤销对本项培训的登记。' : 'Registration interest cancelled.');
     } else {
-      alert(currentLang === 'zh' ? '⭐ 登记成功！系统已向主办方报备您的志愿，人事处在通过后会将日程发送到您的董总邮箱。' : '⭐ Registered interest! An notification email has been queued to your Dong Zong calendar.');
+      alert(currentLang === 'zh' ? '登记已保存。' : 'Your registration has been saved.');
     }
   };
 
-  const handleAssignmentResponse = (ann: TrainingAnnouncement, status: 'Accepted' | 'Rejected') => {
+  const handleAssignmentResponse = async (ann: TrainingAnnouncement, status: 'Accepted' | 'Rejected') => {
     let reason = '';
     if (status === 'Rejected') {
       reason = window.prompt(currentLang === 'zh' ? '请输入拒绝参加原因：' : 'Please enter the reason for rejecting this assigned training:')?.trim() || '';
@@ -218,7 +225,7 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
         return;
       }
     }
-    onRespondAnnouncementAssignment(ann.id, currentUser, status, reason);
+    await confirmSave(() => onRespondAnnouncementAssignment(ann.id, currentUser, status, reason));
   };
 
   const hasSubmittedEvaluation = (announcementId: string) =>
@@ -231,7 +238,7 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
     setEvaluationAnswers({});
   };
 
-  const submitEvaluation = (e: React.FormEvent) => {
+  const submitEvaluation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!evaluatingAnn?.evaluationTemplateId) return;
     const template = evaluationTemplates.find(item => item.id === evaluatingAnn.evaluationTemplateId);
@@ -242,7 +249,7 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
       return;
     }
 
-    onSubmitEvaluationResponse({
+    if (!await confirmSave(() => onSubmitEvaluationResponse({
       id: `eval-response-${evaluatingAnn.id}-${currentUser.email}-${Date.now()}`,
       announcementId: evaluatingAnn.id,
       announcementTitle: evaluatingAnn.title,
@@ -253,7 +260,7 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
       department: currentUser.department,
       answers: evaluationAnswers,
       submittedAt: new Date().toLocaleString()
-    });
+    }))) return;
     setEvaluatingAnn(null);
     setEvaluationAnswers({});
     alert(currentLang === 'zh' ? '评价表已提交，谢谢您的反馈。' : 'Evaluation submitted. Thank you for your feedback.');
@@ -323,7 +330,7 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
             const assignedCount = ann.assignedStaff?.length || 0;
             const acceptedCount = ann.assignedStaff?.filter(staff => staff.status === 'Accepted').length || 0;
             const rejectedCount = ann.assignedStaff?.filter(staff => staff.status === 'Rejected').length || 0;
-            const canSubmitEvaluation = currentUser.role === 'staff' && !!ann.evaluationPushedAt && !!ann.evaluationTemplateId && !hasSubmittedEvaluation(ann.id);
+            const canSubmitEvaluation = currentUser.role === 'staff' && !!ann.evaluationPushedAt && !!ann.evaluationTemplateId && !!ann.evaluationRecipientEmails?.some(email=>email.toLowerCase()===currentUser.email.toLowerCase()) && !hasSubmittedEvaluation(ann.id);
             
             return (
               <div 
@@ -387,7 +394,7 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
                       <UserCheck className="w-3.5 h-3.5 text-slate-400" />
                       <span>
                         {ann.capacityLimit
-                          ? `${ann.registeredStaff?.length || 0}/${ann.capacityLimit} ${currentLang === 'zh' ? '名额' : 'seats'}`
+                          ? `${ann.registrationCount ?? ann.registeredStaff?.length ?? 0}/${ann.capacityLimit} ${currentLang === 'zh' ? '名额' : 'seats'}`
                           : (currentLang === 'zh' ? '不限名额' : 'No staff limit')}
                       </span>
                     </div>
@@ -531,7 +538,7 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
                       {ann.evaluationTemplateId && (
                         <button
                           type="button"
-                          onClick={() => onPushEvaluation(ann.id)}
+                          onClick={() => void confirmSave(() => onPushEvaluation(ann.id))}
                           className="p-1.5 hover:bg-indigo-100 text-indigo-700 rounded-lg transition text-xs font-bold"
                           title={currentLang === 'zh' ? '标记课程完成并推送评价表' : 'Mark completed and push evaluation'}
                         >
@@ -539,7 +546,7 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
                         </button>
                       )}
                       <button
-                        onClick={() => onArchiveAnnouncement(ann.id)}
+                        onClick={() => void confirmSave(() => onArchiveAnnouncement(ann.id))}
                         className="p-1.5 hover:bg-sky-100 text-sky-700 rounded-lg transition"
                         title={ann.isArchived ? (currentLang === 'zh' ? '重新发布' : 'Publish') : t.archive}
                       >
@@ -548,7 +555,7 @@ export const AnnouncementManager: React.FC<AnnouncementManagerProps> = ({
                       <button
                         onClick={() => {
                           if (window.confirm(currentLang === 'zh' ? '华文独立中学：确定需要删除本公告吗？' : 'Delete announcement permanently?')) {
-                            onDeleteAnnouncement(ann.id);
+                            void confirmSave(() => onDeleteAnnouncement(ann.id));
                           }
                         }}
                         className="p-1.5 hover:bg-rose-100 text-rose-600 rounded-lg transition"

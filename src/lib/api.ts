@@ -10,6 +10,8 @@ import type {
   User,
 } from '../types';
 import { clearSessionStorage, getSessionToken, SESSION_INVALID_EVENT } from './session';
+import type { CourseCategory } from '../utils/categories';
+import type { SkillArea } from '../utils/skillAreas';
 
 export interface AppState {
   initialized: boolean;
@@ -24,9 +26,14 @@ export interface AppState {
   evaluationResponses: EvaluationResponse[];
   pointRule: PointRule | null;
   currentUser?: User;
+  collectionVersions: Record<string, number>;
+  categories?: CourseCategory[];
+  skillAreas?: SkillArea[];
 }
 
 export type RemoteCollection =
+  | 'categories'
+  | 'skillAreas'
   | 'users'
   | 'records'
   | 'announcements'
@@ -86,11 +93,11 @@ export const authenticateUser = (email: string, password: string) =>
     body: JSON.stringify({ email, password }),
   });
 
-export const saveRemoteCollection = (name: RemoteCollection, value: unknown) =>
+export const saveRemoteCollection = (name: RemoteCollection, value: unknown, expectedVersion: number, rename?: {from:string;to:string}) =>
   request<{ ok: true }>(`/api/state/${name}`, {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(value),
+    body: JSON.stringify({value,expectedVersion,rename}),
   });
 
 export const createRemoteRecord = (record: TrainingRecord) =>
@@ -99,6 +106,15 @@ export const createRemoteRecord = (record: TrainingRecord) =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(record),
   });
+
+export const createRemoteRecords = (records: TrainingRecord[]) => request<{ok:true;records:TrainingRecord[]}>('/api/records/bulk',{
+  method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({records}),
+});
+export const announcementAction = (id: string, action: string, expectedVersion: number, detail: Record<string,unknown> = {}) =>
+  request<{ok:true;item:TrainingAnnouncement}>('/api/announcements/'+encodeURIComponent(id),{
+    method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({action,expectedVersion,...detail}),
+  });
+export const updateOwnNotifications = (action: 'read'|'clear') => request<{ok:true}>('/api/notifications/'+action,{method:'POST'});
 
 export const patchRemoteRecord = (id: string, patch: Partial<TrainingRecord>, expectedVersion?: number) =>
   request<{ ok: true; record: TrainingRecord }>(`/api/records/${encodeURIComponent(id)}`, {
@@ -154,7 +170,7 @@ export const uploadAttachment = async (file: File) =>
     method: 'POST',
     headers: {
       'content-type': file.type || 'application/octet-stream',
-      'x-file-name': file.name,
+      'x-file-name': encodeURIComponent(file.name),
     },
     body: file,
   });

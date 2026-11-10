@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 
 const nodeBin = process.execPath;
 const checks = [
-  ['Workflow and readiness tests', [nodeBin, ['--test', 'tests/workflows.test.mjs', 'tests/readiness.test.mjs']]],
+  ['Workflow, readiness, security and recovery tests', [nodeBin, ['--test', 'tests/workflows.test.mjs', 'tests/readiness.test.mjs', 'tests/security.test.mjs', 'tests/recovery.test.mjs']]],
   ['TypeScript', [nodeBin, ['node_modules/typescript/bin/tsc', '--noEmit']]],
   ['Production build', [nodeBin, ['node_modules/vite/bin/vite.js', 'build']]],
 ];

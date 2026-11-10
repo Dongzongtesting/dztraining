@@ -37,24 +37,6 @@ export async function readCollection(env: Env, name: CollectionName) {
   });
 }
 
-export async function writeCollection(env: Env, name: CollectionName, items: unknown[]) {
-  const table = TABLES[name];
-  const statements = [env.DB.prepare(`DELETE FROM ${table}`)];
-
-  items.forEach((item, index) => {
-    const object = item as Record<string, unknown>;
-    const id = String(object.id ?? object.name ?? `item-${index}`);
-    const version = Number(object.version || 1);
-    statements.push(
-      env.DB.prepare(
-        `INSERT INTO ${table} (id, payload, sort_order, updated_at, version)
-         VALUES (?, ?, ?, CURRENT_TIMESTAMP, ?)`,
-      ).bind(id, JSON.stringify(item), index, version),
-    );
-  });
-
-  await env.DB.batch(statements);
-}
 
 export async function getState(env: Env) {
   const [
@@ -67,9 +49,9 @@ export async function getState(env: Env) {
     notifications,
     evaluationTemplates,
     evaluationResponses,
-    evaluationTemplatesRow,
-    evaluationResponsesRow,
+    revisions,
     pointRuleRow,
+    labels,
   ] = await Promise.all([
     readCollection(env, 'users'),
     readCollection(env, 'records'),
@@ -78,27 +60,12 @@ export async function getState(env: Env) {
     readCollection(env, 'departments'),
     readCollection(env, 'logs'),
     readCollection(env, 'notifications'),
-    readCollection(env, 'evaluationTemplates').catch(() => []),
-    readCollection(env, 'evaluationResponses').catch(() => []),
-    env.DB.prepare(`SELECT value FROM app_settings WHERE key = 'evaluation_templates'`).first<{ value: string }>(),
-    env.DB.prepare(`SELECT value FROM app_settings WHERE key = 'evaluation_responses'`).first<{ value: string }>(),
+    readCollection(env, 'evaluationTemplates'),
+    readCollection(env, 'evaluationResponses'),
+    env.DB.prepare('SELECT name,version FROM collection_revisions').all<{ name: string; version: number }>(),
     env.DB.prepare(`SELECT value FROM app_settings WHERE key = 'point_rule'`).first<{ value: string }>(),
+    env.DB.prepare("SELECT key,value FROM app_settings WHERE key IN ('categories','skillAreas')").all<{key:string;value:string}>(),
   ]);
-
-  const legacyEvaluationTemplates = evaluationTemplatesRow ? JSON.parse(evaluationTemplatesRow.value) : [];
-  const legacyEvaluationResponses = evaluationResponsesRow ? JSON.parse(evaluationResponsesRow.value) : [];
-  const mergeById = (legacyItems: unknown[], rowItems: unknown[]) => {
-    const merged = new Map<string, unknown>();
-    legacyItems.forEach((item, index) => {
-      const object = item as { id?: unknown };
-      merged.set(String(object.id || `legacy-${index}`), item);
-    });
-    rowItems.forEach((item, index) => {
-      const object = item as { id?: unknown };
-      merged.set(String(object.id || `row-${index}`), item);
-    });
-    return Array.from(merged.values());
-  };
 
   return {
     initialized: users.length > 0,
@@ -109,8 +76,10 @@ export async function getState(env: Env) {
     departments,
     logs,
     notifications,
-    evaluationTemplates: mergeById(legacyEvaluationTemplates, evaluationTemplates),
-    evaluationResponses: mergeById(legacyEvaluationResponses, evaluationResponses),
+    evaluationTemplates,
+    evaluationResponses,
+    collectionVersions: Object.fromEntries(revisions.results.map(row => [row.name, row.version])),
     pointRule: pointRuleRow ? JSON.parse(pointRuleRow.value) : null,
+    ...Object.fromEntries(labels.results.map(row=>[row.key,JSON.parse(row.value)])),
   };
 }

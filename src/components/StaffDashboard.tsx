@@ -9,6 +9,8 @@ import {
   Download, PieChart
 } from 'lucide-react';
 import { uploadAttachment } from '../lib/api';
+import { confirmSave } from '../lib/confirmed-save';
+import { useAttachmentUrl } from '../lib/use-attachment-url';
 import { getUserDisplayName } from '../utils/displayName';
 import { formatValidationErrors, validateTrainingRecordForm } from '../services/formValidationService';
 
@@ -19,13 +21,14 @@ interface StaffDashboardProps {
   pointRule: PointRule;
   onSubmitRecord: (record: Omit<TrainingRecord, 'id' | 'staffName' | 'staffEmail' | 'department' | 'submissionDate'> & {
     id?: string;
+    requestId?: string;
     storageKey?: string;
     storageUrl?: string;
-  }) => void;
-  onDeleteRecord: (id: string) => void;
+  }) => Promise<void>;
+  onDeleteRecord: (id: string) => Promise<void>;
   notifications: AppNotification[];
-  onMarkNotificationsRead: (email: string) => void;
-  onClearNotifications: (email: string) => void;
+  onMarkNotificationsRead: (email: string) => Promise<void>;
+  onClearNotifications: (email: string) => Promise<void>;
 }
 
 export const StaffDashboard: React.FC<StaffDashboardProps> = ({
@@ -49,6 +52,8 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
   
   // Submit Form States (Dual purpose: Edit / Create)
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingVersion, setEditingVersion] = useState<number | undefined>();
+  const [requestId, setRequestId] = useState(()=>crypto.randomUUID());
   const [formTitle, setFormTitle] = useState('');
   const [formOrganiser, setFormOrganiser] = useState('');
   const [formType, setFormType] = useState<TrainingType>(() => {
@@ -79,6 +84,8 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
 
   const [uploadedFileObject, setUploadedFileObject] = useState<File | null>(null);
   const [selectedRecord, setSelectedRecord] = useState<TrainingRecord | null>(null);
+  const selectedAttachment = useAttachmentUrl(selectedRecord?.storageUrl || selectedRecord?.fileData || selectedRecord?.driveFileUrl);
+  const draftAttachment = useAttachmentUrl(uploadedFileData || formStorageUrl);
   const [showReportCard, setShowReportCard] = useState(false);
 
   // Helper function to extract year from YYYY-MM-DD
@@ -249,25 +256,27 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
         const uploaded = await uploadAttachment(uploadedFileObject);
         finalStorageKey = uploaded.key;
         finalStorageUrl = uploaded.url;
+        setFormStorageKey(uploaded.key);
+        setFormStorageUrl(uploaded.url);
+        setUploadedFileObject(null);
       } catch (uploadErr: any) {
         console.error('Failed to upload attachment to cloud storage', uploadErr);
-        const proceed = confirm(
+        alert(
           currentLang === 'zh'
-            ? `云端文件存储失败：${uploadErr.message || ''}\n是否暂时使用浏览器本地备份继续提交？`
-            : `Cloud file storage failed: ${uploadErr.message || ''}\nContinue with a browser-local backup?`,
+            ? `云端文件存储失败，草稿已保留：${uploadErr.message || ''}`
+            : `Cloud file storage failed; your draft has been kept: ${uploadErr.message || ''}`,
         );
-        if (!proceed) {
-          setIsUploading(false);
-          return;
-        }
+        return;
       } finally {
         setIsUploading(false);
       }
     }
 
     try {
-      onSubmitRecord({
+      await onSubmitRecord({
         id: editingId || undefined,
+        requestId,
+        version: editingVersion,
         title: formTitle,
         organiser: formOrganiser,
         type: formType,
@@ -279,22 +288,22 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
         skillArea: formSkillArea,
         lecturer: formLecturer ? formLecturer : undefined,
         trainingTime: formTrainingTime ? formTrainingTime : undefined,
-        fileName: uploadedFileName || 'unspecified_document.pdf',
-        fileSize: uploadedFileSize || '250 KB',
-        fileData: finalStorageUrl || uploadedFileData || undefined,
+        fileName: uploadedFileName || undefined,
+        fileSize: uploadedFileSize || undefined,
+        fileData: finalStorageUrl || undefined,
         storageKey: finalStorageKey,
         storageUrl: finalStorageUrl,
         status: 'Pending Verification'
       });
-    } catch (err) {
-      console.error(err);
-    } finally {
       resetForm();
       setActiveTab('records');
+    } catch (err) {
+      alert('未确认保存，草稿已保留。 Save was not confirmed; your draft has been kept. ' + (err instanceof Error ? err.message : ''));
     }
   };
 
   const resetForm = () => {
+    setRequestId(crypto.randomUUID());
     setEditingId(null);
     setFormTitle('');
     setFormOrganiser('');
@@ -316,6 +325,7 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
   };
 
   const startEdit = (rec: TrainingRecord) => {
+    setEditingVersion(rec.version);
     setEditingId(rec.id);
     setFormTitle(rec.title);
     setFormOrganiser(rec.organiser);
@@ -509,14 +519,14 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                 <div className="flex items-center space-x-2 text-[10px]">
                   {((notifications || []).filter(n => n.userEmail.toLowerCase() === currentUser.email.toLowerCase() && !n.isRead)).length > 0 && (
                     <button
-                      onClick={() => onMarkNotificationsRead(currentUser.email)}
+                      onClick={() => void confirmSave(() => onMarkNotificationsRead(currentUser.email))}
                       className="text-[11px] font-bold text-blue-600 hover:text-blue-700 bg-blue-50 px-2.5 py-1 rounded-lg transition active:scale-95 cursor-pointer"
                     >
                       {currentLang === 'zh' ? '📭 全部标记已读' : 'Mark all read'}
                     </button>
                   )}
                   <button
-                    onClick={() => onClearNotifications(currentUser.email)}
+                    onClick={() => void confirmSave(() => onClearNotifications(currentUser.email))}
                     className="text-[11px] font-bold text-slate-550 hover:text-slate-650 bg-slate-100 px-2.5 py-1 rounded-lg transition active:scale-95 cursor-pointer"
                   >
                     {currentLang === 'zh' ? '🧹 清空通知历史' : 'Clear history'}
@@ -565,7 +575,7 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                             <button
                               onClick={() => {
                                 // Mark single read
-                                onMarkNotificationsRead(currentUser.email);
+                                void confirmSave(() => onMarkNotificationsRead(currentUser.email));
                                 // Start editing directly and return to editing state
                                 startEdit(correspondingRec);
                               }}
@@ -1030,7 +1040,7 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                                 <button
                                   onClick={() => {
                                     if (window.confirm(currentLang === 'zh' ? '确定要删除这条培训申请吗？本操作不可撤销。' : 'Are you sure you want to delete this training claim?')) {
-                                      onDeleteRecord(rec.id);
+                                      void confirmSave(() => onDeleteRecord(rec.id));
                                     }
                                   }}
                                   className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg transition"
@@ -1130,7 +1140,7 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                             <button
                               onClick={() => {
                                 if (window.confirm(currentLang === 'zh' ? '确定要删除这条培训申请吗？本操作不可撤销。' : 'Are you sure you want to delete this training claim?')) {
-                                  onDeleteRecord(rec.id);
+                                  void confirmSave(() => onDeleteRecord(rec.id));
                                 }
                               }}
                               className="p-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 rounded-lg transition cursor-pointer"
@@ -1480,7 +1490,7 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                         </p>
                       </div>
                       <a
-                        href={uploadedFileData}
+                        href={draftAttachment.url || undefined}
                         target="_blank"
                         rel="noopener noreferrer"
                         onClick={(event) => event.stopPropagation()}
@@ -1492,13 +1502,13 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                     <div className="h-[360px] bg-slate-100">
                       {uploadedFileName.toLowerCase().endsWith('.pdf') ? (
                         <iframe
-                          src={uploadedFileData}
+                          src={draftAttachment.url || undefined}
                           title={currentLang === 'zh' ? '附件预览' : 'Attachment preview'}
                           className="h-full w-full border-0"
                         />
                       ) : (
                         <img
-                          src={uploadedFileData}
+                          src={draftAttachment.url || undefined}
                           alt={currentLang === 'zh' ? '附件预览' : 'Attachment preview'}
                           className="h-full w-full object-contain"
                         />
@@ -1520,6 +1530,7 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
               </button>
               <button
                 type="submit"
+                disabled={isUploading}
                 className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-6 py-2.5 rounded-xl text-sm transition shadow-md"
               >
                 {editingId ? t.saveChanges : t.submit}
@@ -1815,13 +1826,13 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                   <div className="w-full h-[320px] flex items-center justify-center overflow-hidden bg-slate-50 border border-slate-100 rounded-lg">
                     {(selectedRecord.fileName || '').toLowerCase().endsWith('.pdf') ? (
                       <iframe
-                        src={selectedRecord.storageUrl || selectedRecord.fileData || selectedRecord.driveFileUrl}
+                        src={selectedAttachment.url || undefined}
                         title={selectedRecord.fileName || 'Attachment preview'}
                         className="w-full h-full border-0"
                       />
                     ) : (
                       <img
-                        src={selectedRecord.storageUrl || selectedRecord.fileData || selectedRecord.driveFileUrl}
+                        src={selectedAttachment.url || undefined}
                         alt="Uploaded training proof"
                         className="max-h-full max-w-full object-contain"
                         referrerPolicy="no-referrer"
@@ -1841,7 +1852,7 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                 
                 {(selectedRecord.storageUrl || selectedRecord.fileData || selectedRecord.driveFileUrl) ? (
                   <a
-                    href={selectedRecord.storageUrl || selectedRecord.fileData || selectedRecord.driveFileUrl}
+                    href={selectedAttachment.url || undefined}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-xs font-bold text-blue-700 hover:underline flex items-center gap-1"

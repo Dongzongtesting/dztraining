@@ -47,6 +47,7 @@ export interface TrainingRecord {
 export interface TrainingAnnouncement {
   id: string;
   version?: number;
+  registrationCount?: number;
   title: string;
   date: string;
   time: string;
@@ -153,6 +154,7 @@ export interface AuditLog {
   actorEmail?: string;
   timestamp: string;
   remarks: string;
+  source?: 'server' | 'legacy-client';
 }
 
 export interface AppNotification {
