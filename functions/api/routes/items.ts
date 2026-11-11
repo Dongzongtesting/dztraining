@@ -31,7 +31,9 @@ export async function handleItemResource(request: Request, env: Env, resource: I
     const lastAdminGuard = resource==='users' && existing.role==='hr_admin' && !existing.isInactive
       ? " AND (SELECT count(*) FROM users WHERE json_extract(payload,'$.role')='hr_admin' AND COALESCE(json_extract(payload,'$.isInactive'),0)=0)>1" : '';
     const result = await auditedMutation(env,session,env.DB.prepare('DELETE FROM '+table+' WHERE id=? AND version=?'+lastAdminGuard+' RETURNING id').bind(id,row!.version),
-      {action:resource==='users'?'Manage Account':'System Activity',recordId:id,recordTitle:'Deleted '+resource,remarks:'Deleted item'});
+      {action:resource==='users'?'Manage Account':'System Activity',recordId:id,recordTitle:'Deleted '+resource,remarks:'Deleted item'},auditId=>resource==='users' ? [
+        env.DB.prepare('DELETE FROM auth_sessions WHERE email=? AND EXISTS (SELECT 1 FROM audit_logs WHERE id=?)').bind(String(existing.email).toLowerCase(),auditId),
+      ] : []);
     return result.length ? json({ok:true}) : conflict();
   }
   if (resource==='evaluation-templates') return json({error:'Manage templates through versioned settings'},400);
@@ -96,6 +98,9 @@ export async function handleItemResource(request: Request, env: Env, resource: I
   const result = await auditedMutation(env,session,mutation,{action:resource==='users'?'Manage Account':resource==='evaluation-responses'?'Submit Evaluation':body.action==='register'?'Register Training':body.action==='respond'?'Mandatory Response':body.action==='push-evaluation'?'Push Evaluation':'Manage Announcement',
     recordId:next.id,recordTitle:next.title || next.announcementTitle || next.email || resource,
     remarks:(creating?'Created ':'Updated ')+resource+(resource==='users'?' ('+(next.isInactive?'Inactive':'Active')+')':'')},auditId=>{
+    if (resource==='users' && existing && (next.password!==existing.password || next.role!==existing.role || next.isInactive===true)) return [
+      env.DB.prepare('DELETE FROM auth_sessions WHERE email=? AND EXISTS (SELECT 1 FROM audit_logs WHERE id=?)').bind(String(existing.email).toLowerCase(),auditId),
+    ];
     if (resource!=='announcements') return [];
     const notifications: Record<string,unknown>[] = [];
     if (body.action==='push-evaluation') {

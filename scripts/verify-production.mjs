@@ -30,7 +30,7 @@ const health = await get('/api/health');
 assert.equal(health.status, 200);
 assert.match(health.headers.get('cache-control') || '', /no-store/);
 assert.deepEqual(await health.json(), {
-  ok: true, service: 'dz-training-api', schema: 5, release: 'security-reliability-2026-11-10',
+  ok: true, service: 'dz-training-api', schema: 6, release: 'basic-account-protection-2026-11-12',
 });
 for (const path of ['/api/state', '/api/backup', '/api/files/release-access-check']) {
   const response = await get(path);

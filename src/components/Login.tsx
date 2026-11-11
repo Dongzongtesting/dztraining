@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { TRANSLATIONS, Language } from '../translations';
 import { User } from '../types';
 import { authenticateUser } from '../lib/api';
@@ -23,9 +23,12 @@ export const Login: React.FC<LoginProps> = ({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const busy = useRef(false);
+  const [isSubmitting,setIsSubmitting] = useState(false);
 
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy.current) return;
     setError(null);
 
     const normalizedEmail = email.trim().toLowerCase();
@@ -35,6 +38,8 @@ export const Login: React.FC<LoginProps> = ({
     }
 
     try {
+      busy.current = true;
+      setIsSubmitting(true);
       const session = await authenticateUser(normalizedEmail, password);
       await onLogin(session.user, session.token);
       return;
@@ -46,7 +51,7 @@ export const Login: React.FC<LoginProps> = ({
             ? '无法建立安全登录会话，请稍后再试。'
             : 'Unable to create a secure login session. Please try again.',
       );
-    }
+    } finally { busy.current = false; setIsSubmitting(false); }
   };
 
   return (
@@ -149,6 +154,8 @@ export const Login: React.FC<LoginProps> = ({
 
             <button
               type="submit"
+              disabled={isSubmitting}
+              aria-busy={isSubmitting}
               className="w-full bg-blue-700 hover:bg-blue-850 text-white font-bold py-3.5 rounded-xl text-sm transition shadow-lg flex items-center justify-center space-x-2 active:scale-95"
             >
               <LogIn className="w-4 h-4" />

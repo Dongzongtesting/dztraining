@@ -32,9 +32,9 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, params }) =>
 
     if (resource === 'health') {
       if (request.method !== 'GET') return json({error:'Method not allowed'},405);
-      const schema = await env.DB.prepare("SELECT version FROM collection_revisions WHERE name='pointRule'").first();
+      const schema = await env.DB.prepare("SELECT version, (SELECT count(*) FROM auth_sessions WHERE 0) AS sessions, (SELECT count(*) FROM auth_attempt_buckets WHERE 0) AS limits_ready FROM collection_revisions WHERE name='pointRule'").first();
       if (!schema) return json({ok:false,error:'Required schema is not ready'},503);
-      return json({ ok: true, service: 'dz-training-api', schema:5, release:'security-reliability-2026-11-10' });
+      return json({ ok: true, service: 'dz-training-api', schema:6, release:'basic-account-protection-2026-11-12' });
     }
     if (resource === 'state') {
       return await handleState(request, env, path);

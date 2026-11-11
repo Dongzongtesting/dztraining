@@ -43,7 +43,10 @@ try {
   const snapshot={format:1,capturedAt:new Date().toISOString(),databaseSql:sql,databaseSha256:digest(sql),files};
   const encrypted=encryptBackup(snapshot,key);
   writeFileSync(archive,encrypted,{flag:'wx',mode:0o600});
-  const migration=process.argv.includes('--rehearse-migration')?readFileSync('migrations/0005_security_reliability.sql','utf8'):undefined;
+  const selected=process.argv.find(arg=>arg.startsWith('--rehearse-migration='))?.split('=')[1];
+  if(selected && !/^\d{4}_[a-z0-9_]+\.sql$/.test(selected)) throw new Error('Use a migration filename from the migrations directory');
+  const migrationName=selected || (process.argv.includes('--rehearse-migration')?'0005_security_reliability.sql':undefined);
+  const migration=migrationName?readFileSync(join(root,'migrations',migrationName),'utf8'):undefined;
   const report=rehearseRestore(decryptBackup(readFileSync(archive,'utf8'),key),migration);
   const summary={capturedAt:snapshot.capturedAt,archive,archiveSha256:digest(encrypted),keyPath,...report,
     warning:'Keep an additional offline copy of the encrypted archive and store the recovery key separately. External legacy URLs are not attachment backups.'};

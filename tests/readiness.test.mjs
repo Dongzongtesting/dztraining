@@ -76,7 +76,7 @@ test('admin and agent can deactivate, reload and restore without changing the pa
       const state = await api.handleState(await f.request('GET','state'),f.env,['state']);
       assert.equal((await state.json()).users.find(u=>u.id==='staff').isInactive,isInactive);
       const login = await api.handleAuth(await f.request('POST','auth/login',{email:'staff@example.test',password:'fixture-staff'},null),f.env,['auth','login']);
-      assert.equal(login.status,isInactive ? 403 : 200);
+      assert.equal(login.status,isInactive ? 401 : 200);
     }
   }
 });

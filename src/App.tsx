@@ -9,7 +9,7 @@ import { Login } from './components/Login';
 import { ApiError, announcementApi, announcementAction, authenticateUser, createRemoteRecord, createRemoteRecords, deleteRemoteRecord, evaluationResponseApi, fetchAppState, patchRemoteRecord, saveRemoteCollection, updateOwnNotifications, userApi } from './lib/api';
 import { getUserDisplayName } from './utils/displayName';
 import { clearCachedAccountData, clearSessionStorage, getSessionToken, SESSION_INVALID_EVENT } from './lib/session';
-import { changeAdminPassword, type AppState } from './lib/api';
+import { changeAdminPassword, logoutRemoteSession, type AppState } from './lib/api';
 import { isUserInactive } from './utils/users';
 import { saveCategories, type CourseCategory } from './utils/categories';
 import { saveSkillAreas, type SkillArea } from './utils/skillAreas';
@@ -192,7 +192,11 @@ export default function App() {
       setPendingSwitchUser(null); setEnteredGatePassword(''); setGateError(null);
     } catch (error) { setGateError(error instanceof Error ? error.message : 'Unable to sign in.'); }
   };
-  const handleUpdateAdminPassword = async (currentPassword:string,newPassword:string) => { await changeAdminPassword(currentPassword,newPassword); };
+  const handleUpdateAdminPassword = async (currentPassword:string,newPassword:string) => {
+    await changeAdminPassword(currentPassword,newPassword);
+    clearStoredSession();
+    setAuthNotice('密码已更改，请重新登入。 Password changed. Please sign in again.');
+  };
   const handleLogin = async (_user:User,token?:string) => {
     if (!token) throw new Error('A login session is required.');
     clearCachedAccountData();
@@ -206,7 +210,14 @@ export default function App() {
       throw error;
     }
   };
-  const handleLogout = () => { clearStoredSession(); };
+  const handleLogout = async () => {
+    // Capture the authenticated request before clearing this device's cache.
+    const pending = logoutRemoteSession();
+    clearStoredSession();
+    try { await pending; } catch {
+      if (!getSessionToken()) setAuthNotice('此设备已登出，但服务器登出未获确认，旧会话可能在到期前仍有效。 This device signed out, but server sign-out was not confirmed. The previous session may remain valid until it expires.');
+    }
+  };
 
   const handleAddStaffAccount = (user:User) => runMutation(()=>userApi.create(user));
   const handleUpdateStaffAccount = (id:string,user:User) => runMutation(()=>userApi.patch(id,user,user.version));

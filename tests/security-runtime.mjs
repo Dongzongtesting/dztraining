@@ -31,5 +31,14 @@ try {
   assert.equal((await send('PATCH','records/record',{patch:{title:'Must roll back'},expectedVersion:3})).status,500);
   assert.equal((await db.prepare('SELECT version FROM training_records WHERE id=?').bind('record').first()).version,3);
   assert.equal((await send('GET','state')).status,200);
+  const attempts=await Promise.all(Array.from({length:14},()=>mf.dispatchFetch('https://example.test/api/auth/login',{
+    method:'POST',headers:{'content-type':'application/json','cf-connecting-ip':'192.0.2.25'},
+    body:JSON.stringify({email:'hr_admin@example.test',password:'incorrect'}),
+  })));
+  assert.equal(attempts.filter(r=>r.status===401).length,10);
+  assert.equal(attempts.filter(r=>r.status===429).length,4);
+  assert.equal((await send('POST','auth/logout',{})).status,200);
+  assert.equal((await send('GET','state')).status,401);
+  console.log('PASS: actual D1 concurrent login budget and server-side logout');
   console.log('PASS: actual local Workers/D1 migration, login compatibility, atomic CAS, audit, notification, and rollback checks');
 } finally { await mf.dispose(); }

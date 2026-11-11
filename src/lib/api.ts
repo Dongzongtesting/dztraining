@@ -80,6 +80,8 @@ const request = async <T>(url: string, options?: RequestInit): Promise<T> => {
 
 export const fetchAppState = () => request<AppState>('/api/state');
 
+export const logoutRemoteSession = () => request<{ok:true}>('/api/auth/logout',{method:'POST'});
+
 export const changeAdminPassword = (currentPassword: string, newPassword: string) =>
   request<{ ok: true }>('/api/auth/admin-password', {
     method: 'POST', headers: { 'content-type': 'application/json' },

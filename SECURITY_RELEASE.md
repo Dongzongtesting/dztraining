@@ -1,5 +1,7 @@
 # Free-tier security and reliability release
 
+This documents the 10 November release. See [BASIC_ACCOUNT_PROTECTION.md](BASIC_ACCOUNT_PROTECTION.md) for the subsequent owner-approved login limits/session changes and revised scope (no MFA, no Cloudflare credential rotation, password hashing pending).
+
 ## Approved scope
 
 - Keep all application data on the existing Cloudflare free services. No paid services or new identity provider.

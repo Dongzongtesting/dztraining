@@ -104,6 +104,14 @@ try {
   const agent=await newPage('hr_agent');
   await agent.getByRole('button',{name:'Company Policy',exact:true}).click();
   assert.equal(await agent.getByRole('button',{name:'Edit Section',exact:true}).count(),0);
+  const previousToken=await agent.evaluate(()=>sessionStorage.getItem('dz_session_token'));
+  const loggedOut=agent.waitForResponse(response=>response.url().endsWith('/api/auth/logout'));
+  await agent.getByRole('button',{name:/Logout|Sign Out|安全退出/}).click();
+  assert.equal((await loggedOut).status(),200);
+  await agent.locator('input[type=password]').waitFor();
+  const replay=await api.onRequest({request:await f.request('GET','state',undefined,'hr_agent',previousToken),env:f.env,params:{path:'state'}});
+  assert.equal(replay.status,401,'Browser logout must invalidate the captured token on the server');
+  console.log('PASS: browser logout clears local access and rejects captured-token replay');
   assert.deepEqual(errors,[]);
   console.log('PASS: agent policy permissions and all three role pages have no browser runtime errors');
 } finally {await browser?.close();server?.kill();for(const cleanup of cleanups)cleanup();}
