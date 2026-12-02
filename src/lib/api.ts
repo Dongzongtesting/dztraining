@@ -82,6 +82,12 @@ export const fetchAppState = () => request<AppState>('/api/state');
 
 export const logoutRemoteSession = () => request<{ok:true}>('/api/auth/logout',{method:'POST'});
 
+export const changeStaffPassword = (currentPassword: string, newPassword: string) =>
+  request<{ ok: true }>('/api/auth/password', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+
 export const changeAdminPassword = (currentPassword: string, newPassword: string) =>
   request<{ ok: true }>('/api/auth/admin-password', {
     method: 'POST', headers: { 'content-type': 'application/json' },

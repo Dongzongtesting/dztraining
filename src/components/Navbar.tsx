@@ -1,4 +1,5 @@
 import React from 'react';
+import { StaffPasswordChange } from './StaffPasswordChange';
 import { getUserDisplayName } from '../utils/displayName';
 import { TRANSLATIONS, Language } from '../translations';
 import { User } from '../types';
@@ -130,6 +131,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
 
             {/* Bilingual Switcher */}
+            {currentUser.role === 'staff' && <StaffPasswordChange key={currentUser.id} currentLang={currentLang} onSignOut={onLogout} />}
             <button
               id="btn-lang-toggle"
               onClick={() => setLang(currentLang === 'en' ? 'zh' : 'en')}

@@ -7,6 +7,42 @@ import { reserveAuthAttempt, clearSuccessfulAccountAttempts } from '../shared/lo
 import type { Env } from '../shared/types';
 
 export async function handleAuth(request: Request, env: Env, path: string[]) {
+  if (request.method === 'POST' && path[1] === 'password') {
+    const session = await requireSession(env, request);
+    if (!session) return json({ error: 'Please sign in again.' }, 401);
+    if (session.role !== 'staff') return json({ error: 'Only staff may use this password change.' }, 403);
+    let body: { currentPassword?: unknown; newPassword?: unknown };
+    try {
+      body = await request.json();
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Invalid payload');
+    } catch {
+      return json({ error: 'Invalid JSON payload' }, 400);
+    }
+    if (typeof body.newPassword !== 'string' || body.newPassword.trim().length < 8) {
+      return json({ error: 'Use a password of at least 8 characters.' }, 400);
+    }
+    if (typeof body.currentPassword !== 'string' || body.currentPassword.length > 1024 || body.newPassword.length > 1024) return json({ error: 'Invalid password request' }, 400);
+    const attempt = await reserveAuthAttempt(env, request, session.email, 'password-change');
+    if (attempt.response) return attempt.response;
+    const users = await readCollection(env, 'users') as Array<{ id: string; email: string; password?: string; version: number }>;
+    const user = users.find(item => item.email.toLowerCase() === session.email.toLowerCase());
+    if (!user) return json({ error: 'Please sign in again.' }, 401);
+    if (typeof body.currentPassword !== 'string' || body.currentPassword !== (user.password || 'staff123')) {
+      return json({ error: 'Current password is incorrect.' }, 403);
+    }
+    const updated = await auditedMutation(env, session, env.DB.prepare(
+      `UPDATE users SET payload = json_set(payload, '$.password', ?), version = version + 1, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND version = ? RETURNING id`,
+    ).bind(body.newPassword, user.id, user.version),
+      { action: 'System Activity', recordId: user.id, recordTitle: 'Changed own account password' }, auditId => [
+        env.DB.prepare('DELETE FROM auth_sessions WHERE email=? AND EXISTS (SELECT 1 FROM audit_logs WHERE id=?)').bind(session.email.toLowerCase(), auditId),
+      ]);
+
+    if (!updated.length) return json({ error: 'Your account changed. Please try again.' }, 409);
+    await clearSuccessfulAccountAttempts(env, attempt.accountKey);
+    return json({ ok: true });
+  }
+
   if (request.method === 'POST' && path[1] === 'logout' && path.length === 2) {
     const token = bearerToken(request);
     if (token) await env.DB.prepare('DELETE FROM auth_sessions WHERE token_hash=?').bind(await tokenFingerprint(token)).run();
