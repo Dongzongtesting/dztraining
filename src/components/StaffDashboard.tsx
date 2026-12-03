@@ -8,6 +8,9 @@ import {
   HelpCircle, Eye, Trash2, Edit3, X, Paperclip, CheckCircle2, AlertOctagon, Bell,
   Download, PieChart
 } from 'lucide-react';
+import { AttachmentLinks, AttachmentDocument } from './AttachmentLinks';
+import { getRecordAttachments, validateAttachmentSelection } from '../services/attachmentService';
+import type { TrainingAttachment } from '../types';
 import { uploadAttachment } from '../lib/api';
 import { confirmSave } from '../lib/confirmed-save';
 import { useAttachmentUrl } from '../lib/use-attachment-url';
@@ -71,21 +74,13 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
   const [formDesc, setFormDesc] = useState('');
   const [formLecturer, setFormLecturer] = useState('');
   const [formTrainingTime, setFormTrainingTime] = useState('');
-  const [formStorageKey, setFormStorageKey] = useState<string>('');
-  const [formStorageUrl, setFormStorageUrl] = useState<string>('');
-  
-  // File upload simulation
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [uploadedFileName, setUploadedFileName] = useState<string>('');
-  const [uploadedFileSize, setUploadedFileSize] = useState<string>('');
-  const [uploadedFileData, setUploadedFileData] = useState<string>('');
+  const [attachments, setAttachments] = useState<(TrainingAttachment & { file?: File })[]>([]);
   const [dragActive, setDragActive] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
-
-  const [uploadedFileObject, setUploadedFileObject] = useState<File | null>(null);
+  const uploadBusy = useRef(false);
   const [selectedRecord, setSelectedRecord] = useState<TrainingRecord | null>(null);
   const selectedAttachment = useAttachmentUrl(selectedRecord?.storageUrl || selectedRecord?.fileData || selectedRecord?.driveFileUrl);
-  const draftAttachment = useAttachmentUrl(uploadedFileData || formStorageUrl);
   const [showReportCard, setShowReportCard] = useState(false);
 
   // Helper function to extract year from YYYY-MM-DD
@@ -180,47 +175,50 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
     e.stopPropagation();
     setDragActive(false);
     
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      simulateFileUpload(e.dataTransfer.files[0]);
-    }
+    void addFiles(Array.from(e.dataTransfer.files));
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      simulateFileUpload(e.target.files[0]);
-    }
+    void addFiles(Array.from(e.target.files || []));
+    e.target.value = '';
   };
 
-  const simulateFileUpload = (file: File) => {
-    if (file.size > 8 * 1024 * 1024) {
-      alert(currentLang === 'zh' ? '上传失败：证明文件大小不能超过 8MB！' : 'Upload failed: Attachment size cannot exceed 8MB!');
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
+  const addFiles = async (files: File[]) => {
+    if (uploadBusy.current || !files.length) return;
+    const error = validateAttachmentSelection(attachments.length, files);
+    if (error) {
+      alert(error === 'count'
+        ? (currentLang === 'zh' ? '最多可上传 3 份证明文件。' : 'You can upload up to 3 supporting documents.')
+        : error === 'size'
+        ? (currentLang === 'zh' ? '每份文件不可超过 8MB。' : 'Each document must be no larger than 8MB.')
+        : (currentLang === 'zh' ? '仅支持 PDF、PNG 或 JPG 文件。' : 'Only PDF, PNG or JPG documents are supported.'));
       return;
     }
+    uploadBusy.current = true;
     setIsUploading(true);
-    setUploadedFileObject(file);
-    const reader = new FileReader();
-    reader.onload = () => {
-      setUploadedFileData(reader.result as string);
-      setUploadedFileName(file.name);
-      const sizeKB = Math.round(file.size / 1024);
-      setUploadedFileSize(sizeKB > 1000 ? `${(sizeKB / 1024).toFixed(1)} MB` : `${sizeKB} KB`);
+    try {
+      const additions = await Promise.all(files.map(async file => {
+        const fileData = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result as string);
+          reader.onerror = () => reject(new Error('Unable to read document'));
+          reader.readAsDataURL(file);
+        });
+        return { file, fileName: file.name, fileSize: (file.size / 1024).toFixed(0) + ' KB', fileData };
+      }));
+      setAttachments(previous => [...previous, ...additions]);
+    } catch {
+      alert(currentLang === 'zh' ? '无法读取文件，请重试。' : 'Unable to read documents. Please try again.');
+    } finally {
+      uploadBusy.current = false;
       setIsUploading(false);
-    };
-    reader.onerror = () => {
-      setUploadedFileName(file.name);
-      const sizeKB = Math.round(file.size / 1024);
-      setUploadedFileSize(sizeKB > 1000 ? `${(sizeKB / 1024).toFixed(1)} MB` : `${sizeKB} KB`);
-      setIsUploading(false);
-    };
-    reader.readAsDataURL(file);
+    }
   };
 
   // Submit Handler
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (uploadBusy.current) return;
     const validationErrors = validateTrainingRecordForm({
       title: formTitle,
       organiser: formOrganiser,
@@ -247,31 +245,34 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
       return;
     }
 
-    let finalStorageKey = formStorageKey || undefined;
-    let finalStorageUrl = formStorageUrl || undefined;
-
-    if (uploadedFileObject) {
-      setIsUploading(true);
-      try {
-        const uploaded = await uploadAttachment(uploadedFileObject);
-        finalStorageKey = uploaded.key;
-        finalStorageUrl = uploaded.url;
-        setFormStorageKey(uploaded.key);
-        setFormStorageUrl(uploaded.url);
-        setUploadedFileObject(null);
-      } catch (uploadErr: any) {
-        console.error('Failed to upload attachment to cloud storage', uploadErr);
-        alert(
-          currentLang === 'zh'
-            ? `云端文件存储失败，草稿已保留：${uploadErr.message || ''}`
-            : `Cloud file storage failed; your draft has been kept: ${uploadErr.message || ''}`,
-        );
-        return;
-      } finally {
-        setIsUploading(false);
-      }
+    if (!attachments.length) {
+      alert(currentLang === 'zh' ? '请上传至少一份证明文件。' : 'Please upload at least one supporting document.');
+      return;
     }
-
+    uploadBusy.current = true;
+    setIsUploading(true);
+    const savedAttachments: TrainingAttachment[] = [];
+    try {
+      for (const attachment of attachments) {
+        const { file, ...saved } = attachment;
+        if (file) {
+          const uploaded = await uploadAttachment(file);
+          saved.storageKey = uploaded.key;
+          saved.storageUrl = uploaded.url;
+          saved.fileData = uploaded.url;
+        }
+        savedAttachments.push(saved);
+      }
+    } catch (error) {
+      // Retain successful uploads so retries do not upload those documents again.
+      setAttachments([...savedAttachments, ...attachments.slice(savedAttachments.length)]);
+      alert(currentLang === 'zh' ? '文件上传失败，请重试。' : 'Document upload failed. Please try again.');
+      uploadBusy.current = false;
+      setIsUploading(false);
+      return;
+    }
+    const first = savedAttachments[0];
+    setAttachments(savedAttachments);
     try {
       await onSubmitRecord({
         id: editingId || undefined,
@@ -288,17 +289,22 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
         skillArea: formSkillArea,
         lecturer: formLecturer ? formLecturer : undefined,
         trainingTime: formTrainingTime ? formTrainingTime : undefined,
-        fileName: uploadedFileName || undefined,
-        fileSize: uploadedFileSize || undefined,
-        fileData: finalStorageUrl || undefined,
-        storageKey: finalStorageKey,
-        storageUrl: finalStorageUrl,
+        attachments: savedAttachments,
+        fileName: first.fileName,
+        fileSize: first.fileSize,
+        fileData: first.storageUrl || first.fileData || first.driveFileUrl,
+        storageKey: first.storageKey || '',
+        storageUrl: first.storageUrl || '',
+        driveFileUrl: first.driveFileUrl || '',
         status: 'Pending Verification'
       });
       resetForm();
       setActiveTab('records');
     } catch (err) {
       alert('未确认保存，草稿已保留。 Save was not confirmed; your draft has been kept. ' + (err instanceof Error ? err.message : ''));
+    } finally {
+      uploadBusy.current = false;
+      setIsUploading(false);
     }
   };
 
@@ -316,12 +322,8 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
     setFormDesc('');
     setFormLecturer('');
     setFormTrainingTime('');
-    setUploadedFileName('');
-    setUploadedFileSize('');
-    setUploadedFileData('');
-    setUploadedFileObject(null);
-    setFormStorageKey('');
-    setFormStorageUrl('');
+    setAttachments([]);
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const startEdit = (rec: TrainingRecord) => {
@@ -338,11 +340,7 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
     setFormDesc(rec.description);
     setFormLecturer(rec.lecturer || '');
     setFormTrainingTime(rec.trainingTime || '');
-    setUploadedFileName(rec.fileName || '');
-    setUploadedFileSize(rec.fileSize || '');
-    setUploadedFileData(rec.fileData || '');
-    setFormStorageKey(rec.storageKey || '');
-    setFormStorageUrl(rec.storageUrl || '');
+    setAttachments(getRecordAttachments(rec));
     setActiveTab('submit');
   };
 
@@ -1413,109 +1411,33 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                 </div>
               </div>
 
-              {/* File upload drag drop simulated */}
               <div className="md:col-span-2">
-                <label className="block text-xs font-bold uppercase text-slate-600 tracking-wider mb-1.5">
-                  {t.supportDocument} <span className="text-rose-500">*</span>
+                <label className="block text-sm font-bold mb-2">
+                  {currentLang === 'zh' ? '证明文件（最多 3 份）' : 'Supporting documents (up to 3)'} *
                 </label>
-                
-                <div
-                  onDragEnter={handleDrag}
-                  onDragOver={handleDrag}
-                  onDragLeave={handleDrag}
-                  onDrop={handleDrop}
-                  onClick={() => fileInputRef.current?.click()}
-                  className={`border-2 border-dashed rounded-3xl p-6 text-center cursor-pointer transition flex flex-col items-center justify-center space-y-2 ${
-                    dragActive 
-                      ? 'border-blue-600 bg-blue-50/20' 
-                      : uploadedFileName 
-                      ? 'border-blue-300 bg-blue-50/10' 
-                      : 'border-slate-300 hover:border-slate-400 bg-slate-50'
-                  }`}
-                >
-                  <input
-                    type="file"
-                    ref={fileInputRef}
-                    onChange={handleFileChange}
-                    className="hidden"
-                    accept=".pdf,.png,.jpg,.jpeg"
-                  />
-                  
-                  {isUploading ? (
-                    <div className="space-y-2 py-2">
-                      <div className="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto"></div>
-                      <span className="text-xs font-semibold text-slate-500">
-                        {currentLang === 'zh' ? '正在处理并验证文件...' : 'Simulating upload credentials verification...'}
-                      </span>
-                    </div>
-                  ) : uploadedFileName ? (
-                    <div className="space-y-1.5 text-center">
-                      <div className="p-2.5 bg-blue-100 text-blue-700 rounded-full inline-block">
-                        <Paperclip className="w-6 h-6" />
-                      </div>
-                      <div className="text-sm font-bold text-slate-800 block">
-                        {uploadedFileName}
-                      </div>
-                      <div className="text-xs text-slate-400 font-mono">
-                        {uploadedFileSize} • {currentLang === 'zh' ? '点击可更换文件' : 'Click to replace document'}
-                      </div>
-                      <span className="inline-block bg-blue-105 text-blue-800 text-[9px] font-extrabold uppercase tracking-wide px-2 py-0.5 rounded border border-blue-200">
-                        {t.uploadSuccess}
-                      </span>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="p-3 bg-white rounded-full text-slate-400 shadow-xs border">
-                        <Paperclip className="w-6 h-6" />
-                      </div>
-                      <p className="text-sm text-slate-600 font-medium">
-                        {t.uploadPlaceholder}
-                      </p>
-                      <p className="text-xs text-slate-400 font-mono">
-                        PDF, PNG, JPG {currentLang === 'zh' ? '且不超过 8MB' : 'up to 8MB'}
-                      </p>
-                    </>
-                  )}
+                <div onDragEnter={handleDrag} onDragOver={handleDrag} onDragLeave={handleDrag} onDrop={handleDrop}
+                  className={`border-2 border-dashed rounded-2xl p-6 text-center ${dragActive ? 'border-blue-600 bg-blue-50' : 'border-slate-300'}`}>
+                  <input type="file" multiple ref={fileInputRef} onChange={handleFileChange}
+                    accept=".pdf,.png,.jpg,.jpeg" disabled={isUploading || attachments.length >= 3}
+                    aria-label={currentLang === 'zh' ? '添加证明文件' : 'Add supporting documents'} />
+                  <p className="text-xs text-slate-500 mt-2">
+                    {currentLang === 'zh' ? '可拖放文件。PDF、PNG、JPG，每份最多 8MB。' : 'Select or drop files. PDF, PNG, JPG; up to 8MB each.'}
+                    {' '}{attachments.length}/3
+                  </p>
+                  {isUploading && <p role="status">{currentLang === 'zh' ? '正在处理文件…' : 'Processing documents…'}</p>}
                 </div>
-
-                {uploadedFileData && uploadedFileName && (
-                  <div className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white">
-                    <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-4 py-3">
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                          {currentLang === 'zh' ? '附件预览' : 'Attachment Preview'}
-                        </p>
-                        <p className="truncate text-sm font-semibold text-slate-800">
-                          {uploadedFileName}
-                        </p>
-                      </div>
-                      <a
-                        href={draftAttachment.url || undefined}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(event) => event.stopPropagation()}
-                        className="shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-50"
-                      >
-                        {currentLang === 'zh' ? '打开文件' : 'Open File'}
-                      </a>
-                    </div>
-                    <div className="h-[360px] bg-slate-100">
-                      {uploadedFileName.toLowerCase().endsWith('.pdf') ? (
-                        <iframe
-                          src={draftAttachment.url || undefined}
-                          title={currentLang === 'zh' ? '附件预览' : 'Attachment preview'}
-                          className="h-full w-full border-0"
-                        />
-                      ) : (
-                        <img
-                          src={draftAttachment.url || undefined}
-                          alt={currentLang === 'zh' ? '附件预览' : 'Attachment preview'}
-                          className="h-full w-full object-contain"
-                        />
-                      )}
-                    </div>
-                  </div>
-                )}
+                <ul className="mt-3 space-y-2">
+                  {attachments.map((attachment, index) => (
+                    <li key={index} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3">
+                      <AttachmentDocument file={attachment} currentLang={currentLang} />
+                      <button type="button" disabled={isUploading}
+                        onClick={() => setAttachments(items => items.filter((_, itemIndex) => itemIndex !== index))}
+                        className="text-rose-600 text-sm">
+                        {currentLang === 'zh' ? '移除' : 'Remove'}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               </div>
             </div>
 
@@ -1523,6 +1445,7 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
             <div className="border-t pt-5 mt-6 flex justify-end space-x-3">
               <button
                 type="button"
+                disabled={isUploading}
                 onClick={() => { resetForm(); setActiveTab('overview'); }}
                 className="px-5 py-2.5 border border-slate-200 text-slate-600 hover:bg-slate-50 rounded-xl text-sm font-bold transition"
               >
@@ -1817,6 +1740,7 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                 ) : null}
               </div>
 
+              <AttachmentLinks record={selectedRecord} currentLang={currentLang} />
               {/* Attachment preview from application cloud storage */}
               {(selectedRecord.storageUrl || selectedRecord.fileData || selectedRecord.driveFileUrl) ? (
                 <div className="border border-slate-200 rounded-xl p-3 bg-white flex flex-col items-center">

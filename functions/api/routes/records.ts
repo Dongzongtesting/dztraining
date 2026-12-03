@@ -9,6 +9,7 @@ function validRecord(record: Record<string, any>) {
   return validId(record.id) && typeof record.staffEmail === 'string' && record.staffEmail.includes('@')
     && typeof record.title === 'string' && record.title.trim().length > 0 && record.title.length <= 1000
     && typeof record.duration === 'number' && Number.isFinite(record.duration) && record.duration > 0 && record.duration <= 10000
+    && (record.attachments === undefined || (Array.isArray(record.attachments) && record.attachments.length <= 3))
     && statuses.includes(record.status) && (record.status !== 'Rejected' || String(record.remarks || '').trim().length > 0);
 }
 
@@ -65,6 +66,22 @@ export async function handleRecords(request: Request, env: Env, path: string[]) 
   }
   if (!validRecord(next)) return json({error:'Invalid training record. Check title, duration, status, and rejection reason.'},400);
   if (session.role==='hr_agent' && sameEmail(next.staffEmail,session.email) && next.status==='Verified') return json({error:'Agents cannot approve their own records'},403);
+  if (next.attachments !== undefined) {
+    for (const attachment of next.attachments) {
+      if (!isObject(attachment) || typeof attachment.fileName !== 'string') return json({error:'Invalid attachment'},400);
+      if (attachment.storageKey && !await canReadFile(env,session,String(attachment.storageKey))) return json({error:'Forbidden attachment'},403);
+      for (const field of ['storageUrl','fileData','driveFileUrl']) {
+        const value = attachment[field];
+        if (!value) continue;
+        if (typeof value !== 'string') return json({error:'Invalid attachment link'},400);
+        if (value.startsWith('/api/files/')) {
+          const key = value.slice('/api/files/'.length).split('/').map(decodeURIComponent).join('/');
+          if (!await canReadFile(env,session,key)) return json({error:'Forbidden attachment'},403);
+        } else if (!/^https:\/\//i.test(value)) return json({error:'Attachments must be saved to cloud storage'},400);
+      }
+      if (attachment.storageKey) attachment.storageUrl = '/api/files/' + String(attachment.storageKey).split('/').map(encodeURIComponent).join('/');
+    }
+  }
   if (next.storageKey && next.storageKey !== existing?.storageKey && !await canReadFile(env,session,String(next.storageKey))) return json({error:'Forbidden attachment'},403);
   for (const field of ['storageUrl','fileData','driveFileUrl']) {
     const value = next[field];

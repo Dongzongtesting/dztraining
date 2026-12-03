@@ -1,3 +1,4 @@
+import { AttachmentLinks } from './AttachmentLinks';
 import React, { useState, useEffect } from 'react';
 import { TRANSLATIONS, Language } from '../translations';
 import { User, TrainingRecord, PointRule, TrainingType, AuditLog, EvaluationTemplate } from '../types';
@@ -4381,6 +4382,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </p>
               </div>
 
+              <AttachmentLinks record={reviewingRecord} currentLang={currentLang} />
               {(() => {
                 const attachmentUrl = reviewAttachment.url;
                 if (!attachmentUrl) {
@@ -4501,6 +4503,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
               </div>
 
+              <AttachmentLinks record={previewAttachmentRecord} currentLang={currentLang} />
               <div className="px-6 py-3 bg-slate-900 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-xs text-white">
                   <button type="button" onClick={() => setZoomMultiplier((value) => Math.max(0.6, value - 0.2))} className="px-3 py-1 rounded-lg bg-slate-700 hover:bg-slate-600">-</button>

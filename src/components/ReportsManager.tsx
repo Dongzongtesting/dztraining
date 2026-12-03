@@ -1,3 +1,4 @@
+import { AttachmentLinks } from './AttachmentLinks';
 import React, { useState } from 'react';
 import { TRANSLATIONS, Language } from '../translations';
 import { User, TrainingRecord, PointRule, TrainingAnnouncement, EvaluationTemplate, EvaluationResponse } from '../types';
@@ -812,6 +813,7 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
         return (
           <div className="fixed inset-0 z-55 flex items-center justify-center bg-slate-900/75 p-4 backdrop-blur-sm">
             <div className="flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
+              <AttachmentLinks record={previewAttachmentRecord} currentLang={currentLang} />
               <div className="flex items-center justify-between gap-4 border-b border-slate-200 bg-slate-50 px-5 py-4">
                 <div className="min-w-0">
                   <p className="text-xs font-bold uppercase tracking-wider text-slate-500">

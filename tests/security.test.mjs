@@ -263,3 +263,23 @@ test('concurrent cross-admin deletions cannot remove the last administrator',asy
   assert.equal(responses.filter(r=>r.status===200).length,1);
   assert.equal(f.db.prepare("SELECT count(*) AS n FROM users WHERE json_extract(payload,'$.role')='hr_admin'").get().n,1);
 });
+
+test('three supporting documents persist; a fourth or another staff file is rejected', async t => {
+  const f=fixture(t);
+  const attachments=[1,2,3].map(i=>({fileName:i+'.pdf',storageUrl:'/api/files/doc'+i,storageKey:'doc'+i}));
+  for (const item of attachments) {
+    f.db.prepare('INSERT INTO file_assets(id,owner_email,content_type,size) VALUES(?,?,?,?)')
+      .run(item.storageKey,'staff@example.test','application/pdf',10);
+  }
+  const created=await call(f,'POST','records',{...record('three'),attachments},'staff');
+  assert.equal(created.status,201,await created.clone().text());
+  assert.deepEqual((await created.json()).record.attachments,attachments);
+  assert.equal((await call(f,'PATCH','records/three',{expectedVersion:1,patch:{attachments:[...attachments,attachments[0]]}},'staff')).status,400);
+  assert.equal((await call(f,'POST','records',{...record('four'),attachments:[...attachments,attachments[0]]},'staff')).status,400);
+  f.db.prepare('INSERT INTO file_assets(id,owner_email,content_type,size) VALUES(?,?,?,?)')
+    .run('private','other@example.test','application/pdf',10);
+  assert.equal((await call(f,'PATCH','records/three',{expectedVersion:1,patch:{attachments:[...attachments.slice(0,2),{fileName:'private.pdf',storageUrl:'/api/files/private'}]}},'staff')).status,403);
+  const edited=await call(f,'PATCH','records/three',{expectedVersion:1,patch:{attachments:attachments.slice(1)}},'staff');
+  assert.equal(edited.status,200);
+  assert.deepEqual((await edited.json()).record.attachments,attachments.slice(1));
+});

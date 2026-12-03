@@ -14,7 +14,18 @@ export interface User {
   isInactive?: boolean;
 }
 
+export interface TrainingAttachment {
+  fileName: string;
+  fileSize?: string;
+  fileData?: string;
+  storageKey?: string;
+  storageUrl?: string;
+  driveFileUrl?: string;
+}
+
 export interface TrainingRecord {
+  attachments?: TrainingAttachment[];
+
   id: string;
   version?: number;
   staffName: string;
