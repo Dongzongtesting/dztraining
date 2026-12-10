@@ -6,6 +6,7 @@ import { AnnouncementManager } from './components/AnnouncementManager';
 import { PolicyManager } from './components/PolicyManager';
 import { ReportsManager } from './components/ReportsManager';
 import { Login } from './components/Login';
+import { ChangePasswordForm } from './components/ChangePasswordForm';
 import { ApiError, announcementApi, announcementAction, authenticateUser, createRemoteRecord, createRemoteRecords, deleteRemoteRecord, evaluationResponseApi, fetchAppState, patchRemoteRecord, saveRemoteCollection, updateOwnNotifications, userApi } from './lib/api';
 import { getUserDisplayName } from './utils/displayName';
 import { clearCachedAccountData, clearSessionStorage, getSessionToken, SESSION_INVALID_EVENT } from './lib/session';
@@ -74,6 +75,9 @@ export default function App() {
   const [pendingSwitchUser, setPendingSwitchUser] = useState<User | null>(null);
   const [enteredGatePassword, setEnteredGatePassword] = useState<string>('');
   const [gateError, setGateError] = useState<string | null>(null);
+  // An account signed in with an HR-set temporary password must replace it first.
+  const [forcedPasswordUser, setForcedPasswordUser] = useState<User | null>(null);
+  const [showChangePassword, setShowChangePassword] = useState(false);
 
   // Core synchronized persistent database states
   const [records, setRecords] = useState<TrainingRecord[]>([]);
@@ -199,6 +203,13 @@ export default function App() {
   };
   const handleLogin = async (_user:User,token?:string) => {
     if (!token) throw new Error('A login session is required.');
+    if (_user.mustChangePassword) {
+      // The server only accepts this session for changing the password.
+      clearStoredSession();
+      sessionStorage.setItem('dz_session_token',token); localStorage.setItem('dz_session_token',token);
+      setForcedPasswordUser(_user);
+      return;
+    }
     clearCachedAccountData();
     sessionStorage.setItem('dz_session_token',token); localStorage.setItem('dz_session_token',token);
     try {
@@ -217,6 +228,18 @@ export default function App() {
     try { await pending; } catch {
       if (!getSessionToken()) setAuthNotice('此设备已登出，但服务器登出未获确认，旧会话可能在到期前仍有效。 This device signed out, but server sign-out was not confirmed. The previous session may remain valid until it expires.');
     }
+  };
+
+  // The server revokes every session of the account after a password change.
+  const handleOwnPasswordChanged = () => {
+    clearStoredSession();
+    setForcedPasswordUser(null);
+    setShowChangePassword(false);
+    setAuthNotice('密码已更改，请使用新密码重新登入。 Password changed. Please sign in with your new password.');
+  };
+  const handleCancelForcedPasswordChange = async () => {
+    setForcedPasswordUser(null);
+    await handleLogout();
   };
 
   const handleAddStaffAccount = (user:User) => runMutation(()=>userApi.create(user));
@@ -264,9 +287,23 @@ export default function App() {
 
   const t = TRANSLATIONS[currentLang];
 
+  if (forcedPasswordUser) {
+    return (
+      <div className="min-h-screen bg-[#f8fafc]">
+        <ChangePasswordForm
+          forced
+          currentLang={currentLang}
+          email={forcedPasswordUser.email}
+          onChanged={handleOwnPasswordChanged}
+          onCancel={() => { void handleCancelForcedPasswordChange(); }}
+        />
+      </div>
+    );
+  }
+
   if (!currentUser) {
     return (
-      <Login 
+      <Login
         currentLang={currentLang}
         onLogin={handleLogin}
         usersList={users}
@@ -287,7 +324,15 @@ export default function App() {
           usersList={users}
           onChangeUser={handleChangeUser}
           onLogout={handleLogout}
+          onChangePassword={() => setShowChangePassword(true)}
         />
+        {showChangePassword && (
+          <ChangePasswordForm
+            currentLang={currentLang}
+            onChanged={handleOwnPasswordChanged}
+            onCancel={() => setShowChangePassword(false)}
+          />
+        )}
 
         <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
           

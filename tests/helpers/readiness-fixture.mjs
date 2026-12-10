@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { build } from 'esbuild';
+import { hashPassword } from '../../scripts/hash-legacy-passwords.mjs';
 
 const bundle = await build({ stdin: { contents: `
   export { handleAuth } from './functions/api/routes/auth.ts';
@@ -15,6 +16,10 @@ const bundle = await build({ stdin: { contents: `
   export * as session from './src/lib/session.ts';
 `, resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', write: false });
 export const api = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+
+// Accounts hold hashed passwords, as after release. Tests of legacy plaintext
+// passwords set `password` on the account themselves.
+export const fixtureHashes = Object.fromEntries(['staff', 'hr_agent', 'hr_admin'].map(role => [role, hashPassword('fixture-' + role)]));
 
 // Real route handlers and SQL migrations, isolated from production and external services.
 export function fixture(t) {
@@ -39,7 +44,7 @@ export function fixture(t) {
     catch (e) { db.exec('ROLLBACK'); throw e; }
   } } };
   for (const role of ['staff', 'hr_agent', 'hr_admin']) {
-    db.prepare('INSERT INTO users(id,payload) VALUES(?,?)').run(role, JSON.stringify({ id: role, role, email: role + '@example.test', name: role, chineseName: role, department: 'Test', password: 'fixture-' + role }));
+    db.prepare('INSERT INTO users(id,payload) VALUES(?,?)').run(role, JSON.stringify({ id: role, role, email: role + '@example.test', name: role, chineseName: role, department: 'Test', passwordHash: fixtureHashes[role] }));
   }
   db.prepare('INSERT INTO app_settings(key,value) VALUES(?,?)').run('admin_password', 'fixture-control-password');
   const request = async (method, path, body, role = 'hr_admin', token) => new Request('https://example.test/api/' + path, {

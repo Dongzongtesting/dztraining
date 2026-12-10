@@ -11,6 +11,7 @@ import { hasRecordConflict } from '../services/recordService';
 import { fetchBackup } from '../lib/api';
 import { confirmSave } from '../lib/confirmed-save';
 import { useAttachmentUrl } from '../lib/use-attachment-url';
+import { ExternalAttachmentNotice } from './ExternalAttachmentNotice';
 import { 
   ShieldAlert, Clock, CheckCircle2, XCircle, Search, Layers,
   Check, X, FileEdit, Award, Settings, ListCollapse, Download, RefreshCw, BarChart4, Lock, UserPlus,
@@ -608,8 +609,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
 
-    if ((!editingStaffId || createPassword) && createPassword.trim().length < 4) {
-      setCreationError(currentLang === 'zh' ? '※ 访问密码过短，至少应包含4个字符！' : 'Password is too short. Minimum 4 characters.');
+    // Admin-set passwords are temporary: the person must choose their own at first sign-in.
+    if ((!editingStaffId || createPassword) && createPassword.trim().length < 8) {
+      setCreationError(currentLang === 'zh' ? '※ 临时密码过短，至少应包含8个字符！' : 'Temporary password is too short. Minimum 8 characters.');
       return;
     }
 
@@ -796,7 +798,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const engName = parts[1]?.trim() || '';
       const chiName = parts[2]?.trim() || '';
       const emailValue = parts[3]?.trim().toLowerCase() || '';
-      const password = parts[4]?.trim() || 'staff123';
+      // A blank cell creates an account with no saved password: it signs in
+      // once with the legacy default and must then choose its own password.
+      const password = parts[4]?.trim() || '';
+      if (password && password.length < 8) continue;
       const rawDept = parts[5]?.trim() || '';
       const targetPoints = Number(parts[6]) || 10;
       
@@ -854,7 +859,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         role: 'staff',
         department: previewUsr.department,
         targetPoints: previewUsr.targetPoints,
-        password: previewUsr.password,
+        ...(previewUsr.password ? { password: previewUsr.password } : {}),
         staffNo: previewUsr.staffNo || undefined
       };
 
@@ -880,9 +885,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const escapeCsv = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
     const sampleDepartment = departments[0] || 'Information Technology Department (资讯处)';
     const rows = [
-      ['Staff No.', 'English Name', 'Chinese Name', 'Email', 'Password', 'Department', 'Annual Target Points'],
-      ['000431', 'Wong Ken Ming', '黄建明', 'kmwong@dongzong.my', 'staff123', sampleDepartment, 10],
-      ['000432', 'Tan Mei Ling', '陈美玲', 'mltan@dongzong.my', 'staff456', sampleDepartment, 12]
+      ['Staff No.', 'English Name', 'Chinese Name', 'Email', 'Temporary Password (8+ chars; blank = staff123, must be changed at first sign-in)', 'Department', 'Annual Target Points'],
+      ['000431', 'Wong Ken Ming', '黄建明', 'kmwong@dongzong.my', '', sampleDepartment, 10],
+      ['000432', 'Tan Mei Ling', '陈美玲', 'mltan@dongzong.my', '', sampleDepartment, 12]
     ];
     const csvContent = "data:text/csv;charset=utf-8,\uFEFF" +
       rows.map(row => row.map(escapeCsv).join(',')).join('\n');
@@ -3111,8 +3116,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onChange={(e) => parseBulkImportText(e.target.value)}
                     placeholder={
                       currentLang === 'zh'
-                        ? "000431\tWong Ken Ming\t黄建明\tkmwong@dongzong.my\tstaff123\tInformation Technology Department (资讯处)\t10\n000432\tTan Mei Ling\t陈美玲\tmltan@dongzong.my\tstaff456\tInformation Technology Department (资讯处)\t12"
-                        : '000431,"Wong Ken Ming","Chinese Name",kmwong@dongzong.my,staff123,"Information Technology Department",10'
+                        ? "000431\tWong Ken Ming\t黄建明\tkmwong@dongzong.my\t(临时密码8+字符，可留空)\tInformation Technology Department (资讯处)\t10\n000432\tTan Mei Ling\t陈美玲\tmltan@dongzong.my\t\tInformation Technology Department (资讯处)\t12"
+                        : '000431,"Wong Ken Ming","Chinese Name",kmwong@dongzong.my,(temporary password 8+ chars, or blank),"Information Technology Department",10'
                     }
                     className="w-full bg-slate-50 text-slate-805 border border-slate-200 rounded-2xl px-3 py-2 text-xs focus:bg-white focus:ring-2 focus:ring-blue-600 focus:outline-hidden font-mono"
                   />
@@ -4409,7 +4414,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </a>
                     </div>
                     <div className="h-[360px] rounded-lg border border-slate-100 bg-slate-50 overflow-hidden flex items-center justify-center">
-                      {(reviewingRecord.fileName || '').toLowerCase().endsWith('.pdf') ? (
+                      {!reviewAttachment.embeddable ? (
+                        <ExternalAttachmentNotice url={attachmentUrl} lang={currentLang} />
+                      ) : (reviewingRecord.fileName || '').toLowerCase().endsWith('.pdf') ? (
                         <iframe
                           src={attachmentUrl}
                           title={reviewingRecord.fileName || 'Attachment preview'}
@@ -4522,7 +4529,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="flex-1 overflow-auto bg-slate-950 p-6 flex items-center justify-center">
                 {attachmentUrl ? (
                   <div className="bg-white rounded-xl shadow-2xl overflow-hidden flex items-center justify-center" style={{ width: '720px', minHeight: '520px', transform: `scale(${zoomMultiplier})` }}>
-                    {(previewAttachmentRecord.fileName || '').toLowerCase().endsWith('.pdf') ? (
+                    {!previewAttachment.embeddable ? (
+                      <ExternalAttachmentNotice url={attachmentUrl} lang={currentLang} />
+                    ) : (previewAttachmentRecord.fileName || '').toLowerCase().endsWith('.pdf') ? (
                       <iframe src={attachmentUrl} title={previewAttachmentRecord.fileName || 'Attachment preview'} className="w-[720px] h-[520px] border-0" />
                     ) : (
                       <img src={attachmentUrl} alt="Training proof attachment" className="max-w-[720px] max-h-[520px] object-contain" />

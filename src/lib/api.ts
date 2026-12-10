@@ -82,20 +82,22 @@ export const fetchAppState = () => request<AppState>('/api/state');
 
 export const logoutRemoteSession = () => request<{ok:true}>('/api/auth/logout',{method:'POST'});
 
-export const changeStaffPassword = (currentPassword: string, newPassword: string) =>
-  request<{ ok: true }>('/api/auth/password', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ currentPassword, newPassword }),
-  });
-
 export const changeAdminPassword = (currentPassword: string, newPassword: string) =>
   request<{ ok: true }>('/api/auth/admin-password', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ currentPassword, newPassword }),
   });
 
+// Replaces the signed-in account's own password; the server then revokes all
+// of that account's sessions, so the caller must sign in again.
+export const changeOwnPassword = (currentPassword: string, newPassword: string) =>
+  request<{ ok: true }>('/api/auth/password', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+
 export const authenticateUser = (email: string, password: string) =>
-  request<{ ok: true; user: User; token: string; expiresAt: number }>('/api/auth/login', {
+  request<{ ok: true; user: User; token: string; expiresAt: number; mustChangePassword?: boolean }>('/api/auth/login', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email, password }),
@@ -183,15 +185,8 @@ export const uploadAttachment = async (file: File) =>
     body: file,
   });
 
-export const sendMandatoryAnnouncementEmail = (payload: {
-  subject: string;
-  title: string;
-  date: string;
-  time: string;
-  venue: string;
-  deadline: string;
-  recipients: Array<{ email?: string; name?: string; chineseName?: string }>;
-}) =>
+// The server derives recipients and content from the stored mandatory course.
+export const sendMandatoryAnnouncementEmail = (payload: { announcementId: string }) =>
   request<{ ok: true; sent: number; skipped: number; reason?: string }>('/api/email/mandatory-announcement', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

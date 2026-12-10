@@ -14,6 +14,7 @@ import type { TrainingAttachment } from '../types';
 import { uploadAttachment } from '../lib/api';
 import { confirmSave } from '../lib/confirmed-save';
 import { useAttachmentUrl } from '../lib/use-attachment-url';
+import { ExternalAttachmentNotice } from './ExternalAttachmentNotice';
 import { getUserDisplayName } from '../utils/displayName';
 import { formatValidationErrors, validateTrainingRecordForm } from '../services/formValidationService';
 
@@ -1748,7 +1749,9 @@ export const StaffDashboard: React.FC<StaffDashboardProps> = ({
                     📄 {currentLang === 'zh' ? '培训证明附件预览' : 'Training Attachment Preview'}
                   </span>
                   <div className="w-full h-[320px] flex items-center justify-center overflow-hidden bg-slate-50 border border-slate-100 rounded-lg">
-                    {(selectedRecord.fileName || '').toLowerCase().endsWith('.pdf') ? (
+                    {selectedAttachment.url && !selectedAttachment.embeddable ? (
+                      <ExternalAttachmentNotice url={selectedAttachment.url} lang={currentLang} />
+                    ) : (selectedRecord.fileName || '').toLowerCase().endsWith('.pdf') ? (
                       <iframe
                         src={selectedAttachment.url || undefined}
                         title={selectedRecord.fileName || 'Attachment preview'}

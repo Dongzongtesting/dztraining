@@ -5,6 +5,7 @@ import { publicUser } from '../shared/public-user';
 import { canPatchItemResource, canWriteItemResource } from '../shared/permissions';
 import { auditedMutation, conflict, isObject, makeNotification, notificationStatement, sameEmail, validId, versionError } from '../shared/mutations';
 import { announcementAction } from '../shared/announcements';
+import { hashPassword, passwordPolicyError } from '../shared/passwords';
 import { visibleAnnouncement } from '../shared/visibility';
 import type { Env, ItemResource } from '../shared/types';
 
@@ -39,7 +40,12 @@ export async function handleItemResource(request: Request, env: Env, resource: I
   if (resource==='evaluation-templates') return json({error:'Manage templates through versioned settings'},400);
   if (!creating && !isObject(body.patch) && !body.action) return json({error:'A patch or action is required'},400);
   const input = creating ? body : {...body.patch};
-  if (resource==='users' && (input.password === '' || input.password === undefined)) delete input.password;
+  if (resource==='users') {
+    // Credential state is server-controlled; only a new plaintext `password` may be supplied.
+    delete input.passwordHash;
+    delete input.mustChangePassword;
+    if (input.password === '' || input.password === undefined) delete input.password;
+  }
   let next: Record<string,any> = {...existing,...input,id:creating ? input.id : id,version:(row?.version || 0)+1};
   if (!validId(next.id)) return json({error:'Invalid item id'},400);
   if (resource==='announcements' && body.action && !creating) {
@@ -56,6 +62,15 @@ export async function handleItemResource(request: Request, env: Env, resource: I
     if (existing && !sameEmail(next.email,existing.email)) return json({error:'Account email is linked to historical records. Contact the system operator for an email migration.'},400);
     if (existing && sameEmail(existing.email,session.email) && (next.isInactive || next.role!==existing.role)) return json({error:'You cannot deactivate or demote your own account'},400);
     next.email = next.email.trim().toLowerCase();
+    if (input.password !== undefined) {
+      // An admin-set password is temporary: stored hashed, and the account
+      // must choose its own password at the next sign-in.
+      const policyError = passwordPolicyError(input.password);
+      if (policyError) return json({error:policyError},400);
+      next.passwordHash = await hashPassword(input.password);
+      next.mustChangePassword = true;
+      delete next.password;
+    }
   }
   if (resource==='announcements') {
     delete next.registrationCount;
@@ -98,7 +113,7 @@ export async function handleItemResource(request: Request, env: Env, resource: I
   const result = await auditedMutation(env,session,mutation,{action:resource==='users'?'Manage Account':resource==='evaluation-responses'?'Submit Evaluation':body.action==='register'?'Register Training':body.action==='respond'?'Mandatory Response':body.action==='push-evaluation'?'Push Evaluation':'Manage Announcement',
     recordId:next.id,recordTitle:next.title || next.announcementTitle || next.email || resource,
     remarks:(creating?'Created ':'Updated ')+resource+(resource==='users'?' ('+(next.isInactive?'Inactive':'Active')+')':'')},auditId=>{
-    if (resource==='users' && existing && (next.password!==existing.password || next.role!==existing.role || next.isInactive===true)) return [
+    if (resource==='users' && existing && (input.password!==undefined || next.role!==existing.role || next.isInactive===true)) return [
       env.DB.prepare('DELETE FROM auth_sessions WHERE email=? AND EXISTS (SELECT 1 FROM audit_logs WHERE id=?)').bind(String(existing.email).toLowerCase(),auditId),
     ];
     if (resource!=='announcements') return [];

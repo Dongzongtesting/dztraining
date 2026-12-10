@@ -7,6 +7,8 @@ import { getSkillAreas, getSkillAreaLabel } from '../utils/skillAreas';
 import { getStaffDisplayName, getUserDisplayName } from '../utils/displayName';
 import { getActiveStaffEmailSet, getActiveStaffUsers, isRecordForActiveStaff } from '../utils/users';
 import { EvaluationReport } from './reports/EvaluationReport';
+import { ExternalAttachmentNotice } from './ExternalAttachmentNotice';
+import { useAttachmentUrl } from '../lib/use-attachment-url';
 import { getActiveEvaluationData } from '../services/evaluationService';
 import { 
   BarChart4, Download, FileText, PieChart, TrendingUp, Calendar, CheckSquare, Sparkles, List,
@@ -51,6 +53,7 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
   const [detailsSortOrder, setDetailsSortOrder] = useState<'asc' | 'desc'>('desc');
 
   const [previewAttachmentRecord, setPreviewAttachmentRecord] = useState<TrainingRecord | null>(null);
+  const previewAttachment = useAttachmentUrl(previewAttachmentRecord?.storageUrl || previewAttachmentRecord?.fileData || previewAttachmentRecord?.driveFileUrl);
   const [zoomMultiplier, setZoomMultiplier] = useState(1);
 
   const staffUsers = getActiveStaffUsers(users);
@@ -801,14 +804,12 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
 
       {/* Attachment preview */}
       {previewAttachmentRecord && (() => {
-        const attachmentUrl =
-          previewAttachmentRecord.storageUrl ||
-          previewAttachmentRecord.fileData ||
-          previewAttachmentRecord.driveFileUrl ||
-          '';
+        // Resolved through useAttachmentUrl: protected files are fetched with the
+        // session header and unsafe link schemes are rejected.
+        const attachmentUrl = previewAttachment.url;
         const isPdf =
           previewAttachmentRecord.fileName?.toLowerCase().endsWith('.pdf') ||
-          attachmentUrl.startsWith('data:application/pdf');
+          /^data:application\/pdf/i.test(previewAttachment.source);
 
         return (
           <div className="fixed inset-0 z-55 flex items-center justify-center bg-slate-900/75 p-4 backdrop-blur-sm">
@@ -858,7 +859,9 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
                 <div className="min-h-0 overflow-auto bg-slate-100 p-4">
                   {attachmentUrl ? (
                     <div className="flex min-h-full items-center justify-center overflow-auto">
-                      {isPdf ? (
+                      {!previewAttachment.embeddable ? (
+                        <ExternalAttachmentNotice url={attachmentUrl} lang={currentLang} />
+                      ) : isPdf ? (
                         <iframe
                           src={attachmentUrl}
                           title={currentLang === 'zh' ? '附件预览' : 'Attachment preview'}
@@ -876,7 +879,9 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
                     </div>
                   ) : (
                     <div className="flex h-full min-h-[420px] items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white text-sm font-semibold text-slate-500">
-                      {currentLang === 'zh' ? '没有可预览的附件。' : 'No attachment is available to preview.'}
+                      {previewAttachment.error || (previewAttachment.source
+                        ? (currentLang === 'zh' ? '正在加载附件…' : 'Loading attachment…')
+                        : (currentLang === 'zh' ? '没有可预览的附件。' : 'No attachment is available to preview.'))}
                     </div>
                   )}
                 </div>

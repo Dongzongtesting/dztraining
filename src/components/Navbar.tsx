@@ -1,9 +1,8 @@
 import React from 'react';
-import { StaffPasswordChange } from './StaffPasswordChange';
 import { getUserDisplayName } from '../utils/displayName';
 import { TRANSLATIONS, Language } from '../translations';
 import { User } from '../types';
-import { Shield, User as UserIcon, Globe, Layers, BookOpen, LogOut } from 'lucide-react';
+import { Shield, User as UserIcon, Globe, Layers, BookOpen, LogOut, KeyRound } from 'lucide-react';
 
 interface NavbarProps {
   currentLang: Language;
@@ -12,6 +11,7 @@ interface NavbarProps {
   usersList: User[];
   onChangeUser: (userId: string) => void;
   onLogout: () => void;
+  onChangePassword: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -20,7 +20,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   currentUser,
   usersList,
   onChangeUser,
-  onLogout
+  onLogout,
+  onChangePassword
 }) => {
   const t = TRANSLATIONS[currentLang];
 
@@ -131,7 +132,6 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
 
             {/* Bilingual Switcher */}
-            {currentUser.role === 'staff' && <StaffPasswordChange key={currentUser.id} currentLang={currentLang} onSignOut={onLogout} />}
             <button
               id="btn-lang-toggle"
               onClick={() => setLang(currentLang === 'en' ? 'zh' : 'en')}
@@ -139,6 +139,15 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               <Globe className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-105 shrink-0" />
               <span className="hidden xs:inline">{t.langToggle}</span>
+            </button>
+
+            <button
+              onClick={onChangePassword}
+              className="flex items-center space-x-1 sm:space-x-1.5 border border-slate-200 hover:bg-slate-100 hover:text-blue-700 bg-slate-50 text-slate-700 font-medium text-[10px] sm:text-xs px-2 sm:px-3.5 py-1.5 sm:py-2 rounded-lg transition duration-150 shadow-sm cursor-pointer h-8 sm:h-auto shrink-0"
+              title={currentLang === 'zh' ? '更改我的密码' : 'Change my password'}
+            >
+              <KeyRound className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span className="hidden sm:inline">{currentLang === 'zh' ? '更改密码' : 'Password'}</span>
             </button>
 
             {/* Logout Secure Trigger button */}

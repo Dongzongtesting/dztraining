@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { api, fixture } from './helpers/readiness-fixture.mjs';
+import { api, fixture, fixtureHashes } from './helpers/readiness-fixture.mjs';
 
 const assertNoCredentials = data => {
   const serialized = JSON.stringify(data);
@@ -101,7 +101,7 @@ test('blank password edits preserve credentials, and failed writes leave saved s
   assert.equal(conflict.status,409);
   const stored = JSON.parse(f.db.prepare('SELECT payload FROM users WHERE id=?').get('staff').payload);
   assert.notEqual(stored.isInactive,true);
-  assert.equal(stored.password,'fixture-staff');
+  assert.equal(stored.passwordHash,fixtureHashes.staff);
 });
 
 test('password changes are verified on the server; bulk state cannot bypass verification', async t => {
@@ -144,7 +144,18 @@ test('staff can change only their own password and then sign in with it', async 
   const saved = f.db.prepare('SELECT payload, version FROM users WHERE id=?').get('staff');
   assert.equal(saved.version, 2);
   assert.equal(JSON.parse(saved.payload).department, 'Test');
-  assert.equal(JSON.parse(f.db.prepare('SELECT payload FROM users WHERE id=?').get('hr_admin').payload).password, 'fixture-hr_admin');
+  assert.equal(JSON.parse(f.db.prepare('SELECT payload FROM users WHERE id=?').get('hr_admin').payload).passwordHash, fixtureHashes.hr_admin);
+});
+
+test('HR accounts can change their own password and it is stored hashed', async t => {
+  const f = fixture(t);
+  const change = await api.handleAuth(await f.request('POST', 'auth/password', { currentPassword: 'fixture-hr_agent', newPassword: 'new-agent-password' }, 'hr_agent'), f.env, ['auth', 'password']);
+  assert.equal(change.status, 200);
+  const saved = JSON.parse(f.db.prepare('SELECT payload FROM users WHERE id=?').get('hr_agent').payload);
+  assert.equal(saved.password, undefined);
+  assert.match(saved.passwordHash, /^pbkdf2-sha256\$/);
+  const login = await api.handleAuth(await f.request('POST', 'auth/login', { email: 'hr_agent@example.test', password: 'new-agent-password' }, null), f.env, ['auth', 'login']);
+  assert.equal(login.status, 200);
 });
 
 test('staff password change rejects invalid credentials, payloads and sessions without writes', async t => {
@@ -156,12 +167,12 @@ test('staff password change rejects invalid credentials, payloads and sessions w
     [{ currentPassword: 'fixture-staff', newPassword: 12345678 }, 'staff', 400],
     [null, 'staff', 400],
     [{ currentPassword: 'fixture-staff', newPassword: 'new-password' }, null, 401],
-    [{ currentPassword: 'fixture-hr_agent', newPassword: 'new-password' }, 'hr_agent', 403],
+    [{ currentPassword: 'wrong', newPassword: 'new-password' }, 'hr_agent', 403],
   ]) {
     const response = await api.handleAuth(await f.request('POST', 'auth/password', body, role), f.env, ['auth', 'password']);
     assert.equal(response.status, status);
   }
-  assert.equal(JSON.parse(f.db.prepare('SELECT payload FROM users WHERE id=?').get('staff').payload).password, 'fixture-staff');
+  assert.equal(JSON.parse(f.db.prepare('SELECT payload FROM users WHERE id=?').get('staff').payload).passwordHash, fixtureHashes.staff);
   f.db.prepare("UPDATE users SET payload=json_set(payload,'$.isInactive',json('true')) WHERE id='staff'").run();
   const inactive = await api.handleAuth(await f.request('POST', 'auth/password', {currentPassword:'fixture-staff',newPassword:'new-password'}, 'staff'), f.env, ['auth', 'password']);
   assert.equal(inactive.status, 401);
@@ -169,7 +180,7 @@ test('staff password change rejects invalid credentials, payloads and sessions w
 
 test('staff with a default password can replace it', async t => {
   const f = fixture(t);
-  f.db.prepare("UPDATE users SET payload=json_remove(payload,'$.password') WHERE id='staff'").run();
+  f.db.prepare("UPDATE users SET payload=json_remove(payload,'$.password','$.passwordHash') WHERE id='staff'").run();
   const response = await api.handleAuth(await f.request('POST', 'auth/password', {currentPassword:'staff123',newPassword:'personal-password'}, 'staff'), f.env, ['auth', 'password']);
   assert.equal(response.status, 200);
   const login = await api.handleAuth(await f.request('POST', 'auth/login', {email:'staff@example.test',password:'staff123'}, null), f.env, ['auth','login']);
@@ -194,7 +205,7 @@ test('failed staff password audit rolls back the password and session revocation
   const token=await api.signSession(f.env,{email:'staff@example.test',role:'staff',exp:Date.now()+60000});
   f.db.exec("CREATE TRIGGER reject_password_audit BEFORE INSERT ON audit_logs BEGIN SELECT RAISE(ABORT,'audit unavailable'); END");
   await assert.rejects(async()=>api.handleAuth(await f.request('POST','auth/password',{currentPassword:'fixture-staff',newPassword:'personal-password'},'staff',token),f.env,['auth','password']));
-  assert.equal(JSON.parse(f.db.prepare("SELECT payload FROM users WHERE id='staff'").get().payload).password,'fixture-staff');
+  assert.equal(JSON.parse(f.db.prepare("SELECT payload FROM users WHERE id='staff'").get().payload).passwordHash,fixtureHashes.staff);
   assert.equal((await api.handleState(await f.request('GET','state',undefined,'staff',token),f.env,['state'])).status,200);
 });
 
