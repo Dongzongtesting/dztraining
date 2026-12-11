@@ -1,7 +1,10 @@
 import type { Env, SessionPayload } from './types';
 import { json } from './http';
 
-export const sameEmail = (a: unknown, b: unknown) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+// Trim as well as lowercase: the UI matches trimmed emails, so an untrimmed
+// comparison here would let " me@x.com" bypass self-ownership checks.
+export const normalizeEmail = (value: unknown) => String(value || '').trim().toLowerCase();
+export const sameEmail = (a: unknown, b: unknown) => normalizeEmail(a) === normalizeEmail(b);
 export const isObject = (value: unknown): value is Record<string, any> => !!value && typeof value === 'object' && !Array.isArray(value);
 export const validId = (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 200 && !/[\x00-\x1f]/.test(id);
 export const versionError = (version: unknown, current: number) => {

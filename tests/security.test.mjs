@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { api, fixture } from './helpers/readiness-fixture.mjs';
+import { api, fixture, fixtureHashes } from './helpers/readiness-fixture.mjs';
 
 const insert = (f, table, item) => f.db.prepare(`INSERT INTO ${table}(id,payload,version) VALUES(?,?,1)`).run(item.id, JSON.stringify(item));
 const read = (f, table, id) => {
@@ -111,7 +111,7 @@ test('settings require a version and department rename cascades atomically witho
   insert(f,'training_records',record('mine'));
   assert.equal((await call(f,'PUT','state/departments',{value:['Renamed'],expectedVersion:1,rename:{from:'Test',to:'Renamed'}})).status,200);
   assert.equal(read(f,'users','staff').department,'Renamed');
-  assert.equal(read(f,'users','staff').password,'fixture-staff');
+  assert.equal(read(f,'users','staff').passwordHash,fixtureHashes.staff);
   assert.equal(read(f,'users','staff').version,2);
   assert.equal(read(f,'training_records','mine').department,'Renamed');
   assert.equal((await call(f,'PUT','state/departments',{value:[],expectedVersion:1})).status,409);
@@ -141,7 +141,7 @@ test('duplicate account creation never replaces users or duplicates email identi
   assert.equal((await call(f,'POST','users',user)).status,409);
   assert.equal((await call(f,'POST','users',{...user,id:'different-id'})).status,409);
   assert.equal(read(f,'users','staff').role,'staff');
-  assert.equal(read(f,'users','staff').password,'fixture-staff');
+  assert.equal(read(f,'users','staff').passwordHash,fixtureHashes.staff);
   assert.equal(f.db.prepare('SELECT count(*) AS n FROM audit_logs').get().n,0);
 });
 

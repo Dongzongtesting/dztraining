@@ -1,6 +1,6 @@
 import { requireSession } from '../shared/auth';
 import { json } from '../shared/http';
-import { auditedMutation, conflict, isObject, makeNotification, notificationStatement, sameEmail, validId, versionError } from '../shared/mutations';
+import { auditedMutation, conflict, isObject, makeNotification, normalizeEmail, notificationStatement, sameEmail, validId, versionError } from '../shared/mutations';
 import { canReadFile } from '../shared/files';
 import type { Env } from '../shared/types';
 
@@ -22,6 +22,7 @@ export async function handleRecords(request: Request, env: Env, path: string[]) 
   if (!isObject(body)) return json({error:'Invalid record payload'},400);
   if (request.method==='POST' && id==='bulk') {
     if (session.role==='staff') return json({error:'Only HR can enter records in bulk'},403);
+    if (Array.isArray(body.records)) body.records = body.records.map((r:any)=>isObject(r) && typeof r.staffEmail==='string' ? {...r,staffEmail:normalizeEmail(r.staffEmail)} : r);
     if (!Array.isArray(body.records) || !body.records.length || body.records.length>200 || body.records.some((r:any)=>!isObject(r) || !validRecord(r))
       || new Set(body.records.map((r:any)=>r.id)).size!==body.records.length) return json({error:'Invalid batch (maximum 200 records)'},400);
     if (session.role==='hr_agent' && body.records.some((r:any)=>sameEmail(r.staffEmail,session.email) && r.status==='Verified')) return json({error:'Agents cannot approve their own records'},403);
@@ -64,6 +65,7 @@ export async function handleRecords(request: Request, env: Env, path: string[]) 
     Object.assign(next, {staffEmail:profile.email,staffName:profile.name,department:profile.department || '',status:'Pending Verification'});
     if (creating) { next.submissionDate = new Date().toISOString().slice(0,10); delete next.remarks; }
   }
+  if (typeof next.staffEmail==='string') next.staffEmail = normalizeEmail(next.staffEmail);
   if (!validRecord(next)) return json({error:'Invalid training record. Check title, duration, status, and rejection reason.'},400);
   if (session.role==='hr_agent' && sameEmail(next.staffEmail,session.email) && next.status==='Verified') return json({error:'Agents cannot approve their own records'},403);
   if (next.attachments !== undefined) {

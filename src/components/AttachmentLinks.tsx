@@ -2,6 +2,7 @@ import React from 'react';
 import type { TrainingAttachment, TrainingRecord } from '../types';
 import { getRecordAttachments } from '../services/attachmentService';
 import { useAttachmentUrl } from '../lib/use-attachment-url';
+import { ExternalAttachmentNotice } from './ExternalAttachmentNotice';
 
 export const AttachmentDocument = ({file,currentLang}:{file:TrainingAttachment;currentLang:string}) => {
   const attachment = useAttachmentUrl(file.storageUrl || file.fileData || file.driveFileUrl);
@@ -12,7 +13,9 @@ export const AttachmentDocument = ({file,currentLang}:{file:TrainingAttachment;c
     {attachment.error && <p role="alert" className="text-rose-600">{attachment.error}</p>}
     {attachment.url && <details className="w-full mt-2">
       <summary className="cursor-pointer text-xs text-blue-700">{currentLang === 'zh' ? '附件预览' : 'Preview document'}</summary>
-      {file.fileName.toLowerCase().endsWith('.pdf')
+      {!attachment.embeddable
+        ? <div className="mt-2 h-[360px] w-full bg-slate-100"><ExternalAttachmentNotice url={attachment.url} lang={currentLang} /></div>
+        : file.fileName.toLowerCase().endsWith('.pdf')
         ? <iframe src={attachment.url} title={file.fileName} className="mt-2 h-[360px] w-full border-0" />
         : <img src={attachment.url} alt={file.fileName} className="mt-2 h-[360px] w-full object-contain" />}
     </details>}

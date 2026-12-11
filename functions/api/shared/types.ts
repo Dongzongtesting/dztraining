@@ -56,4 +56,6 @@ export type SessionPayload = {
   email: string;
   role: UserRole;
   exp: number;
+  /** Signed in with the legacy default password: the session may only change it. */
+  mustChangePassword?: boolean;
 };

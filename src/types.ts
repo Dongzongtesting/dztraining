@@ -9,9 +9,12 @@ export interface User {
   role: 'hr_admin' | 'hr_agent' | 'staff';
   department?: string;
   targetPoints?: number;
+  /** Write-only: a new temporary password set by an HR Admin. Never returned by the API. */
   password?: string;
   staffNo?: string;
   isInactive?: boolean;
+  /** Set by the server after an admin-set password; the account must choose its own. */
+  mustChangePassword?: boolean;
 }
 
 export interface TrainingAttachment {

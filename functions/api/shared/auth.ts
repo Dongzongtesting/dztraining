@@ -19,6 +19,8 @@ export const bearerToken = (request: Request) => {
   return auth.startsWith('Bearer ') && auth.length<=4096 ? auth.slice(7) : '';
 };
 export class SessionChangedError extends Error {}
+// `credential` is the STORED credential (hash, or legacy plaintext) that the
+// login was verified against, so a concurrent password change aborts the login.
 type LoginGuard = {id:string;version:number;credential:string;shared:boolean};
 
 export async function signSession(env: Env, payload: SessionPayload, guard?: LoginGuard) {
@@ -33,7 +35,7 @@ export async function signSession(env: Env, payload: SessionPayload, guard?: Log
     args.push(guard.id,guard.version);
     condition += guard.shared
       ? " AND EXISTS (SELECT 1 FROM app_settings WHERE key='admin_password' AND value=?)"
-      : " AND EXISTS (SELECT 1 FROM users WHERE id=? AND COALESCE(NULLIF(json_extract(payload,'$.password'),''),'staff123')=?)";
+      : " AND EXISTS (SELECT 1 FROM users WHERE id=? AND COALESCE(json_extract(payload,'$.passwordHash'),NULLIF(json_extract(payload,'$.password'),''),'')=?)";
     if (!guard.shared) args.push(guard.id);
     args.push(guard.credential);
   }
@@ -74,12 +76,16 @@ export async function hasUsers(env: Env) {
   const row = await env.DB.prepare('SELECT COUNT(*) AS count FROM users').first<{count:number}>();
   return Number(row?.count || 0)>0;
 }
-export async function requireSession(env: Env, request: Request) {
+// An account holding a temporary (admin-set) password, or a session signed in
+// with the legacy default password, may only change it; every other endpoint
+// treats that session as signed out.
+export async function requireSession(env: Env, request: Request, options: {allowPasswordChange?: boolean} = {}) {
   const session = await verifySession(env,request);
   if (!session) return null;
   const row = await env.DB.prepare("SELECT payload FROM users WHERE lower(json_extract(payload,'$.email'))=?").bind(session.email.toLowerCase()).first() as {payload:string} | null;
   if (!row) return null;
   const user = JSON.parse(row.payload);
   if (user.isInactive===true || !['staff','hr_agent','hr_admin'].includes(user.role)) return null;
+  if ((user.mustChangePassword===true || session.mustChangePassword===true) && !options.allowPasswordChange) return null;
   return {...session,role:user.role};
 }
